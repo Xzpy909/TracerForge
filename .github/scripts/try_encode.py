@@ -1,0 +1,60 @@
+"""Encodes a short clip with the filters: try_encode.py ENCODE HOME"""
+
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import imageio_ffmpeg
+
+SCRIPT = """import vapoursynth as vs
+import tracerforge as tf
+
+core = vs.core
+
+clip = core.tracer.Source({source!r})
+clip = clip[12:36]
+{filters}
+clip = core.resize.Lanczos(clip, width=320, height=180)
+clip.set_output()
+"""
+
+FILTERS = [
+    "clip = tf.smdegrain(clip, thsad=300, tr=2)",
+    "clip = tf.temporal_degrain2(clip, tr=2)",
+    'clip = tf.antialias(clip, method="nnedi3")',
+    'clip = tf.antialias(clip, method="eedi3")',
+    'clip = tf.antialias(clip, method="sangnom")',
+    "clip = core.cas.CAS(clip, sharpness=0.5)",
+]
+
+
+def main(encode, home):
+    folder = Path(tempfile.mkdtemp())
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    source = folder / "source.mkv"
+    inputs = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-f", "lavfi", "-i", "sine=d=2"]
+    formats = ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac"]
+    subprocess.run([ffmpeg, "-v", "error", *inputs, *formats, str(source)], check=True)
+    for is_mp4 in (False, True):
+        target = folder / ("result.mp4" if is_mp4 else "result.mkv")
+        job = {
+            "source": str(source),
+            "target": str(target),
+            "script": SCRIPT.format(source=str(source), filters="\n".join(FILTERS)),
+            "keep": [[12, 35]],
+            "encoder": "av1",
+            "passes": [["--quantizer", "120", "--speed", "7"]],
+            "tracks": [{"index": 1, "action": "opus", "kbps": 96}],
+            "container": {"isMp4": is_mp4},
+        }
+        path = folder / "job.json"
+        path.write_text(json.dumps(job), encoding="utf-8")
+        subprocess.run([encode, home, str(path)], check=True)
+        # Fails if anything in the file is wrong.
+        check = [ffmpeg, "-v", "error", "-xerror", "-i", str(target), "-f", "null", "-"]
+        subprocess.run(check, check=True)
+
+
+main(*sys.argv[1:])

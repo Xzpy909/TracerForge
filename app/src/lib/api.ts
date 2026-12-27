@@ -1,0 +1,147 @@
+/* What the Rust side offers, see src-tauri/src/main.rs. */
+import { invoke } from '@tauri-apps/api/core';
+
+export interface FileInfo {
+  path: string;
+  name: string;
+  title: string | null;
+  video: VideoInfo;
+  tracks: TrackInfo[];
+  chapters: { frame: number; name: string }[];
+  tags: [string, string][];
+  attachments: { name: string; size: number }[];
+}
+
+export interface VideoInfo {
+  track: number;
+  codec: string;
+  width: number;
+  height: number;
+  frames: number;
+  fps: [number, number];
+  isConstant: boolean;
+  duration: number;
+  isHdr: boolean;
+}
+
+export interface TrackInfo {
+  index: number;
+  kind: 'audio' | 'subtitle';
+  codec: string;
+  language: string | null;
+  name: string | null;
+  isDefault: boolean;
+  isForced: boolean;
+  canCopy: boolean;
+  canConvert: boolean;
+  fitsMp4: boolean;
+}
+
+export interface Bars {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type EncoderId = 'av1' | 'x264' | 'x265';
+
+export interface Job {
+  source: string;
+  target: string;
+  overwrite: boolean;
+  script: string;
+  keep: [number, number][];
+  encoder: EncoderId;
+  passes: string[][];
+  tracks: {
+    index: number;
+    action: 'copy' | 'opus' | 'flac';
+    kbps: number;
+    name: string | null;
+    language: string | null;
+    isDefault: boolean;
+    isForced: boolean;
+    delay: number;
+  }[];
+  container: {
+    isMp4: boolean;
+    title: string | null;
+    videoName: string | null;
+    videoLanguage: string | null;
+    chapters: 'source' | 'none' | { file: string };
+    tags: [string, string][];
+    keptAttachments: number[];
+    addedAttachments: string[];
+  };
+}
+
+export type Phase =
+  | 'waiting'
+  | 'reading'
+  | 'encoding'
+  | 'writing'
+  | 'done'
+  | 'failed'
+  | 'cancelled';
+
+export interface JobState {
+  id: number;
+  name: string;
+  target: string;
+  phase: Phase;
+  done: number;
+  frames: number;
+  allFrames: number;
+  pass: number;
+  passes: number;
+  frameRate: number;
+  speed: number;
+  seconds: number;
+  bytes: number;
+  sourceFrame: number;
+  picture: number;
+  error: string | null;
+}
+
+/** Paths of the programs, empty if one is not found. */
+export interface Programs {
+  python: string;
+  filters: string;
+  source: string;
+  av1enc: string;
+  x264: string;
+  x265: string;
+}
+
+async function picture(command: string, args: Record<string, unknown>): Promise<ImageData | null> {
+  const bytes = await invoke<ArrayBuffer>(command, args);
+  const [width, height] = new Uint32Array(bytes, 0, 2);
+  if (!width || !height) return null;
+  return new ImageData(new Uint8ClampedArray(bytes, 8), width, height);
+}
+
+export const openFile = (path: string) => invoke<FileInfo>('open_file', { path });
+export const firstFiles = () => invoke<string[]>('first_files');
+export const exists = (path: string) => invoke<boolean>('exists', { path });
+
+export const previewOpen = (script: string) => invoke<unknown>('preview_open', { script });
+export const previewFrame = (output: number, number: number) =>
+  picture('preview_frame', { output, number });
+export const findBars = (script: string) => invoke<Bars | null>('find_bars', { script });
+
+export const queueAdd = (job: Job) => invoke<number>('queue_add', { job });
+export const queueRun = (isRunning: boolean) => invoke<void>('queue_run', { isRunning });
+export const queueRemove = (id: number) => invoke<void>('queue_remove', { id });
+export const queueState = () =>
+  invoke<{ isRunning: boolean; jobs: JobState[] }>('queue_state');
+export const jobText = (id: number, from: number) =>
+  invoke<[string[], string]>('job_text', { id, from });
+export const jobPicture = (id: number) => picture('job_picture', { id });
+
+/** The programs in use, and those that the user chose. */
+export const programs = () => invoke<[Programs, Programs]>('programs');
+export const setPrograms = (own: Partial<Programs>) => invoke<void>('set_programs', { own });
+
+export const loadSettings = () => invoke<unknown>('load_settings');
+export const saveSettings = (settings: unknown) => invoke<void>('save_settings', { settings });

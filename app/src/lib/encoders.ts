@@ -1,0 +1,252 @@
+/* The settings of the encoders, and the command lines they make. */
+import type { EncoderId } from './api.ts';
+import data from './encoders.json' with { type: 'json' };
+
+export type Value = number | boolean | string;
+/** Only what differs from the defaults. */
+export type Values = Record<string, Value>;
+
+export interface Option {
+  key: string;
+  type: 'choice' | 'number' | 'switch' | 'text';
+  label: string;
+  /** How it is written on the command line. */
+  option: string;
+  /** The same for a switch that is off. */
+  off?: string;
+  choices?: string[];
+  /** What to write for each choice, if not its name. */
+  values?: string[];
+  /** Whether a choice is written as its number. */
+  isNumbered?: boolean;
+  /** Smallest, largest and step. */
+  range?: number[];
+  initial?: Value;
+  /** A better value to begin with than that of the encoder. */
+  start?: Value;
+  /** Shown only while another option has one of these choices. */
+  onlyIf?: [string, number[]];
+}
+
+interface Encoder {
+  categories: { name: string; options: Option[] }[];
+  /** Defaults, as changed by presets and tunes. */
+  base: Values;
+  presets: Record<string, Values>;
+  tunes: Record<string, Values>;
+}
+
+const AV1: Encoder = {
+  categories: [
+    {
+      name: 'Settings',
+      options: [
+        { key: 'quant', type: 'number', label: 'Quality', option: '--quantizer', range: [1, 255, 1], initial: 100 },
+        { key: 'speed', type: 'number', label: 'Speed', option: '--speed', range: [0, 7, 1], initial: 2 },
+        { key: 'grain', type: 'number', label: 'Film grain', option: '--grain', range: [0, 100, 1], initial: 0 },
+        {
+          key: 'depth',
+          type: 'choice',
+          label: 'Bit depth',
+          option: '--bits',
+          choices: ['Automatic', '8', '10', '12'],
+          initial: 0,
+        },
+        {
+          key: 'screen',
+          type: 'choice',
+          label: 'Screen content',
+          option: '--screen',
+          choices: ['Automatic', 'On', 'Off'],
+          initial: 0,
+        },
+      ],
+    },
+  ],
+  base: {},
+  presets: {},
+  tunes: {},
+};
+
+export const ENCODERS: Record<EncoderId, Encoder> = {
+  av1: AV1,
+  x264: data.x264 as unknown as Encoder,
+  x265: data.x265 as unknown as Encoder,
+};
+
+export const ENCODER_NAMES: Record<EncoderId, string> = {
+  av1: 'av1-tracer',
+  x264: 'x264',
+  x265: 'x265',
+};
+
+/** The options that the main window shows. */
+const MAIN: Record<EncoderId, string[]> = {
+  av1: ['quant', 'speed', 'grain', 'depth'],
+  x264: ['mode', 'quant', 'bitrate', 'preset', 'tune', 'aqmode'],
+  x265: ['mode', 'quant', 'bitrate', 'preset', 'tune', 'aqmode', 'outputdepth'],
+};
+
+/* Written even if unchanged, since programs may be built with another default. */
+const ALWAYS = ['--output-depth', '--quantizer', '--speed'];
+
+/* Written together with others or in their own way. */
+const SPECIAL = ['mode', 'quant', 'bitrate', 'deblock', 'deblocka', 'deblockb', 'psytrellis'];
+
+export function allOptions(encoder: EncoderId): Option[] {
+  return ENCODERS[encoder].categories.flatMap((category) => category.options);
+}
+
+const BY_KEY = Object.fromEntries(
+  (Object.keys(ENCODERS) as EncoderId[]).map((encoder) => [
+    encoder,
+    new Map(allOptions(encoder).map((option) => [option.key, option])),
+  ]),
+) as Record<EncoderId, Map<string, Option>>;
+
+export function findOption(encoder: EncoderId, key: string): Option {
+  const option = BY_KEY[encoder].get(key);
+  if (!option) throw new Error(`${encoder} has no option ${key}`);
+  return option;
+}
+
+export function mainOptions(encoder: EncoderId): Option[] {
+  const options = MAIN[encoder].map((key) => findOption(encoder, key));
+  // The whole range of bitrates is no use on a slider.
+  return options.map((option) =>
+    option.key === 'bitrate' ? { ...option, range: [500, 20000, 100] } : option,
+  );
+}
+
+/** What the encoder does if nothing is said. Depends on preset and tune. */
+export function defaultOf(encoder: EncoderId, values: Values, option: Option): Value {
+  const { base, presets, tunes } = ENCODERS[encoder];
+  if (encoder !== 'av1' && option.key !== 'preset' && option.key !== 'tune') {
+    const chosen = (key: string) => String(values[key] ?? findOption(encoder, key).initial ?? 0);
+    for (const layer of [tunes[chosen('tune')], presets[chosen('preset')], base]) {
+      if (layer && option.key in layer) return layer[option.key];
+    }
+  }
+  if (option.initial !== undefined) return option.initial;
+  if (option.type === 'switch') return false;
+  if (option.type === 'text') return '';
+  return option.type === 'number' ? Math.max(0, option.range?.[0] ?? 0) : 0;
+}
+
+export function valueOf(encoder: EncoderId, values: Values, option: Option): Value {
+  return values[option.key] ?? option.start ?? defaultOf(encoder, values, option);
+}
+
+export function isVisible(encoder: EncoderId, values: Values, option: Option): boolean {
+  if (!option.onlyIf) return true;
+  const [key, choices] = option.onlyIf;
+  return choices.includes(Number(valueOf(encoder, values, findOption(encoder, key))));
+}
+
+export function isChanged(encoder: EncoderId, values: Values, option: Option): boolean {
+  const value = valueOf(encoder, values, option);
+  return (
+    isVisible(encoder, values, option) &&
+    String(value) !== String(defaultOf(encoder, values, option))
+  );
+}
+
+/** Sets a value, or forgets it if it is what comes without it. */
+export function withValue(
+  encoder: EncoderId,
+  values: Values,
+  option: Option,
+  value: Value,
+): Values {
+  const { [option.key]: _, ...others } = values;
+  const plain = option.start ?? defaultOf(encoder, others, option);
+  return String(value) === String(plain) ? others : { ...others, [option.key]: value };
+}
+
+function written(option: Option, value: Value): string {
+  if (option.type !== 'choice') return String(value);
+  const number = Number(value);
+  if (option.values) return option.values[number];
+  if (option.isNumbered) return String(number);
+  return (option.choices?.[number] ?? '').toLowerCase().replaceAll(' ', '');
+}
+
+/** Splits what the user wrote, with quotes around parts that have spaces. */
+export function words(text: string): string[] {
+  const parts = text.match(/(?:[^\s"]|"[^"]*")+/g) ?? [];
+  return parts.map((part) => part.replaceAll('"', ''));
+}
+
+/** The number of times that the encoder has to run, with the options of each. */
+export function passes(encoder: EncoderId, values: Values): string[][] {
+  const value = (key: string) => valueOf(encoder, values, findOption(encoder, key));
+  const changed = (key: string) => isChanged(encoder, values, findOption(encoder, key));
+  const special = encoder === 'av1' ? [] : SPECIAL;
+  const result: string[] = [];
+  const partitions: string[] = [];
+  let hasPartitions = false;
+  for (const option of allOptions(encoder)) {
+    if (special.includes(option.key) || (encoder === 'x264' && option.key === 'psyrd')) continue;
+    const current = valueOf(encoder, values, option);
+    const isNew = isChanged(encoder, values, option);
+    if (option.option === '--partitions') {
+      if (current) partitions.push(option.label);
+      hasPartitions ||= isNew;
+    } else if (!isNew && !ALWAYS.includes(option.option)) {
+      continue;
+    } else if (option.key === 'custom') {
+      result.push(...words(String(current)));
+    } else if (option.type === 'switch') {
+      const name = current ? option.option : option.off;
+      if (name) result.push(name);
+    } else {
+      const text = written(option, current);
+      const place = result.indexOf(option.option);
+      if (!text || !option.option) continue;
+      if (text.startsWith('--')) result.push(text);
+      // Some options take several values.
+      else if (place >= 0) result[place + 1] += `,${text}`;
+      else result.push(option.option, text);
+    }
+  }
+  if (encoder === 'av1') return [result];
+
+  if (hasPartitions) result.push('--partitions', partitions.join(',') || 'none');
+  if (['deblock', 'deblocka', 'deblockb'].some(changed)) {
+    if (value('deblock')) result.push('--deblock', `${value('deblocka')}:${value('deblockb')}`);
+    else result.push('--no-deblock');
+  }
+  if (encoder === 'x264' && ['psyrd', 'psytrellis'].some(changed)) {
+    result.push('--psy-rd', `${value('psyrd')}:${value('psytrellis')}`);
+  }
+  const mode = Number(value('mode'));
+  if (mode === 1) return [['--qp', String(value('quant')), ...result]];
+  if (mode === 2) return [['--crf', String(value('quant')), ...result]];
+  const rate = ['--bitrate', String(value('bitrate')), ...result];
+  if (mode === 0) return [rate];
+  // Of three passes, the one in the middle reads and writes the statistics.
+  const order = mode === 3 ? [1, 2] : [1, 3, 2];
+  return order.map((pass) => ['--pass', String(pass), '--stats', 'passes.log', ...rate]);
+}
+
+/** Whether the encoder needs a bitrate that is missing. */
+export function lacksBitrate(encoder: EncoderId, values: Values): boolean {
+  if (encoder === 'av1') return false;
+  const mode = Number(valueOf(encoder, values, findOption(encoder, 'mode')));
+  const bitrate = valueOf(encoder, values, findOption(encoder, 'bitrate'));
+  return [0, 3, 4].includes(mode) && !Number(bitrate);
+}
+
+/** Whether the finished video has only 8 bits for each color. */
+export function isEightBit(encoder: EncoderId, values: Values): boolean {
+  const key = { av1: 'depth', x264: '--output-depth3', x265: 'outputdepth' }[encoder];
+  const option = findOption(encoder, key);
+  const depth = Number(valueOf(encoder, values, option));
+  return encoder === 'av1' ? depth === 1 : depth === 0;
+}
+
+/** Sets 10 bits. */
+export function withTenBits(encoder: EncoderId, values: Values): Values {
+  const key = { av1: 'depth', x264: '--output-depth3', x265: 'outputdepth' }[encoder];
+  return withValue(encoder, values, findOption(encoder, key), encoder === 'av1' ? 2 : 1);
+}

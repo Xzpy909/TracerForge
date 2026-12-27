@@ -1,0 +1,141 @@
+<script lang="ts">
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { app, isOver } from '../lib/app.svelte.ts';
+  import { clock, frameRate } from '../lib/format.ts';
+  import { type MenuItem, grouped } from '../lib/menu.ts';
+  import Icon from './Icon.svelte';
+
+  const project = $derived(app.current);
+  const template = $derived(app.templates.find(({ id }) => id === app.template));
+  const left = $derived(app.jobs.filter((job) => !isOver(job)).length);
+
+  const templateItems = (): MenuItem[] => [
+    ...grouped(
+      app.templates.map((template) => ({
+        path: template.group ? [template.group] : [],
+        item: {
+          text: template.name,
+          isTicked: template.id === app.template,
+          run: () => app.pickTemplate(template),
+        },
+      })),
+    ),
+    {
+      text: 'Save current',
+      hasLine: true,
+      isDisabled: !project,
+      run: () => app.keep('templates'),
+    },
+    { text: 'Edit templates', run: () => (app.dialog = { name: 'entries', list: 'templates' }) },
+  ];
+
+  const toolItems = (): MenuItem[] => [
+    { text: 'Programs', run: () => (app.dialog = { name: 'programs' }) },
+    { text: 'Thumbnail sheet', note: 'Later', isDisabled: true, hasLine: true },
+    { text: 'Media info', note: 'Later', isDisabled: true },
+    { text: 'Save frame', note: 'Later', isDisabled: true },
+  ];
+
+  const info = $derived.by(() => {
+    if (!project) return '';
+    const { width, height, fps, isConstant, codec, duration, isHdr } = project.file.video;
+    const rate = `${frameRate(fps)} fps${isConstant ? '' : ' (varies)'}`;
+    return [`${width}×${height}`, rate, codec, ...(isHdr ? ['HDR'] : []), clock(Math.round(duration))].join(' · ');
+  });
+</script>
+
+<header data-tauri-drag-region>
+  <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="1" y="1" width="22" height="22" rx="6" fill="#323236" />
+    <path
+      d="M5 8h10.5c0 2.6 1.6 3.6 3.5 3.8-1.2 1.7-3.4 2-5 2.2l1.4 3.5H8.2L9.6 14C6.8 13.4 5.4 11 5 8z"
+      fill="#d4d4d8"
+    />
+  </svg>
+  <div class="segments">
+    <button aria-pressed={app.page === 'edit'} onclick={() => (app.page = 'edit')}>Edit</button>
+    <button
+      aria-pressed={app.page === 'jobs'}
+      onclick={() => {
+        app.shownJob = null;
+        app.isPlaying = false;
+        app.page = 'jobs';
+      }}
+    >
+      Jobs <span class="mono">{left || ''}</span>
+    </button>
+  </div>
+  {#if app.page === 'edit'}
+    <button class="quiet" onclick={() => app.browse()}>Open file</button>
+    <button class="quiet" onclick={(event) => app.showMenu(event, templateItems)}>
+      Template: {template?.name ?? 'None'}
+    </button>
+    {#if project}
+      <span class="separator"></span>
+      <b class="cut" data-tauri-drag-region>{project.file.name}</b>
+      <span class="mono muted cut info" data-tauri-drag-region>{info}</span>
+    {/if}
+  {/if}
+  <span class="grow" data-tauri-drag-region></span>
+  <button class="quiet" onclick={(event) => app.showMenu(event, toolItems)}>Tools</button>
+  <div class="window">
+    <button class="quiet icon" title="Minimize" onclick={() => getCurrentWindow().minimize()}>
+      <Icon name="minimize" />
+    </button>
+    <button class="quiet icon" title="Maximize" onclick={() => getCurrentWindow().toggleMaximize()}>
+      <Icon name="maximize" />
+    </button>
+    <button class="quiet icon" title="Close" onclick={() => getCurrentWindow().close()}>
+      <Icon name="close" />
+    </button>
+  </div>
+</header>
+
+<style>
+  header {
+    display: flex;
+    align-items: center;
+    padding: 0 8px 0 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    gap: 6px;
+    grid-column: 1 / -1;
+  }
+
+  header > svg,
+  header > button {
+    flex: none;
+  }
+
+  header > svg {
+    margin-right: 6px;
+    pointer-events: none;
+  }
+
+  .segments {
+    margin-right: 8px;
+  }
+
+  .segments .mono {
+    font-size: 11px;
+  }
+
+  .separator {
+    width: 1px;
+    height: 20px;
+    flex: none;
+    margin: 0 8px;
+    background: var(--edge);
+  }
+
+  .info {
+    flex-shrink: 2;
+    margin-left: 6px;
+  }
+
+  .window {
+    display: flex;
+    flex: none;
+    margin-left: 6px;
+  }
+</style>

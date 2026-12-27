@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { findOption, passes, withValue, words } from '../src/lib/encoders.ts';
+import { type Filter, finalSize, script } from '../src/lib/filters.ts';
+
+const crop = { isOn: true, left: 0, top: 140, right: 0, bottom: 140 };
+const size = { width: 1920, height: 1080 };
+const filter = (name: string, values = {}): Filter => ({ id: 1, name, isOn: true, values });
+
+test('writes scripts', () => {
+  const filters = [filter('CAS', { sharpness: 0.7 }), filter('Spline36'), filter('SMDegrain')];
+  const parts = { path: 'D:\\Moonforge.mkv', size, crop, filters, keep: [[0, 9]] as [number, number][] };
+  assert.deepEqual(finalSize(size, crop, filters), { width: 1280, height: 534 });
+  assert.equal(
+    script(parts),
+    `import vapoursynth as vs
+import tracerforge as tf
+
+core = vs.core
+
+clip = core.tracer.Source(r"D:\\Moonforge.mkv")
+clip = clip[0:10]
+clip = core.std.Crop(clip, left=0, right=0, top=140, bottom=140)
+clip = core.cas.CAS(clip, sharpness=0.7)
+clip = core.resize.Spline36(clip, width=1280, height=534)
+clip = tf.smdegrain(clip, thsad=300, tr=2)
+clip.set_output()
+`,
+  );
+  assert.match(script(parts, true), /Source\(.*\)\nclip\.set_output\(1\)\nclip = core\.std\.Crop/);
+});
+
+test('writes command lines', () => {
+  assert.deepEqual(passes('av1', { grain: 10 }), [
+    ['--quantizer', '100', '--speed', '2', '--grain', '10'],
+  ]);
+  assert.deepEqual(passes('x265', {}), [['--crf', '20', '--output-depth', '10']]);
+  // The tune brings its own values along, which need not be written.
+  assert.deepEqual(passes('x264', { quant: 18, preset: 7, tune: 2 }), [
+    ['--crf', '18', '--preset', 'slower', '--tune', 'animation', '--output-depth', '8'],
+  ]);
+  const two = passes('x264', { mode: 3, custom: '--opts "a b"' });
+  assert.equal(two.length, 2);
+  assert.deepEqual(two[1].slice(0, 6), ['--pass', '2', '--stats', 'passes.log', '--bitrate', '5000']);
+  assert.deepEqual(two[1].slice(-2), ['--opts', 'a b']);
+});
+
+test('forgets values that change nothing', () => {
+  const quant = findOption('x265', 'quant');
+  assert.deepEqual(withValue('x265', {}, quant, 20), {});
+  assert.deepEqual(withValue('x265', {}, quant, 18), { quant: 18 });
+  assert.deepEqual(withValue('x265', { quant: 18 }, quant, 20), {});
+  assert.deepEqual(words('--a b="c d"  e'), ['--a', 'b=c d', 'e']);
+});

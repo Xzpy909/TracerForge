@@ -1,0 +1,17 @@
+[package]
+name = "tracerforge-media"
+description = "Files and decoders, all of them tracers, in one shape"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+aac-tracer.workspace = true
+av1-tracer.workspace = true
+flac-tracer.workspace = true
+mkv-tracer.workspace = true
+mp4-tracer.workspace = true
+opus-tracer.workspace = true
+r264-tracer.workspace = true
+r265-tracer.workspace = true
+vpx-tracer.workspace = true

@@ -1,0 +1,227 @@
+<script lang="ts">
+  import { listen } from '@tauri-apps/api/event';
+  import { getCurrentWebview } from '@tauri-apps/api/webview';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { ask } from '@tauri-apps/plugin-dialog';
+  import { app, isOver, secondsLeft } from './lib/app.svelte.ts';
+  import { ENCODER_NAMES } from './lib/encoders.ts';
+  import { clock, duration, frameRate } from './lib/format.ts';
+  import ContainerCard from './parts/ContainerCard.svelte';
+  import ContainerDialog from './parts/ContainerDialog.svelte';
+  import EncoderCard from './parts/EncoderCard.svelte';
+  import EntriesDialog from './parts/EntriesDialog.svelte';
+  import Files from './parts/Files.svelte';
+  import Filters from './parts/Filters.svelte';
+  import Finish from './parts/Finish.svelte';
+  import Jobs from './parts/Jobs.svelte';
+  import Menu from './parts/Menu.svelte';
+  import OptionsDialog from './parts/OptionsDialog.svelte';
+  import Preview from './parts/Preview.svelte';
+  import ProgramsDialog from './parts/ProgramsDialog.svelte';
+  import ScriptDialog from './parts/ScriptDialog.svelte';
+  import Timeline from './parts/Timeline.svelte';
+  import TopBar from './parts/TopBar.svelte';
+  import Tracks from './parts/Tracks.svelte';
+
+  const project = $derived(app.current);
+  let isDragging = $state(false);
+
+  void app.start();
+
+  $effect(() => {
+    const waiting = [
+      listen<{ done: number }>('opening', ({ payload }) => {
+        if (app.opening) app.opening.done = payload.done;
+      }),
+      getCurrentWebview().onDragDropEvent(({ payload }) => {
+        isDragging = payload.type === 'enter' || payload.type === 'over';
+        if (payload.type === 'drop') void app.openFiles(payload.paths);
+      }),
+      getCurrentWindow().onCloseRequested(async (event) => {
+        if (!app.activeJob) return;
+        const question = `${app.activeJob.name} is not finished. Close anyway?`;
+        const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
+        if (!isSure) event.preventDefault();
+      }),
+    ];
+    return () => waiting.forEach((listener) => void listener.then((stop) => stop()));
+  });
+
+  // The jobs go on by themselves, so ask how they are.
+  $effect(() => {
+    const timer = setInterval(() => {
+      if (app.hasWork) void app.refresh();
+    }, 500);
+    return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    const { settings } = app;
+    const timer = setTimeout(() => void app.save(settings), 500);
+    return () => clearTimeout(timer);
+  });
+
+  function key(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    if (app.menu) app.menu = null;
+    else if (app.dialog) app.dialog = null;
+    else app.selected = null;
+  }
+
+  const status = $derived.by(() => {
+    if (app.opening) {
+      const { name, done } = app.opening;
+      return `Reading ${name}${done ? ` · ${Math.round(done * 100)}%` : ''}`;
+    }
+    const { activeJob: job, jobs } = app;
+    const parts: string[] = [];
+    if (app.page === 'jobs') {
+      parts.push(`${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}`, `${jobs.filter(isOver).length} finished`);
+    } else if (project) {
+      const { width, height } = project.size;
+      parts.push(`Output ${width}×${height}`, `${frameRate(project.file.video.fps)} fps`);
+      if (project.cuts.length) parts.push(clock(project.kept / project.fps));
+      parts.push(project.container.isMp4 ? 'MP4' : 'MKV', ENCODER_NAMES[project.encoder]);
+    }
+    if (job && !app.isRunning) parts.push('Paused');
+    else if (job?.speed) {
+      const left = duration(secondsLeft(job));
+      parts.push(`Encoding ${job.name}`, `${job.speed.toFixed(1)} fps`, `${left} left`);
+    }
+    return parts.join(' · ');
+  });
+</script>
+
+<svelte:window onkeydown={key} oncontextmenu={(event) => event.preventDefault()} />
+
+<div class="app">
+  <TopBar />
+  {#if app.page === 'jobs'}
+    <Jobs />
+  {:else}
+    <Files />
+    {#if project}
+      <main>
+        {#key project}
+          <Preview {project} />
+          <Timeline {project} />
+          <Tracks {project} />
+        {/key}
+      </main>
+      <aside>
+        <div class="cards">
+          <Filters {project} />
+          <EncoderCard {project} />
+          <ContainerCard {project} />
+        </div>
+        <Finish {project} />
+      </aside>
+    {:else}
+      <div class="empty">
+        <p>{app.opening ? `Reading ${app.opening.name}` : 'Drop videos here'}</p>
+        {#if !app.opening}<button onclick={() => app.browse()}>Open file</button>{/if}
+      </div>
+    {/if}
+  {/if}
+  <footer>
+    <span class="mono cut">{status}</span>
+    {#if app.message}
+      <span class="message cut" title={app.message}>{app.message}</span>
+      <button class="link" onclick={() => (app.message = '')}>Close</button>
+    {/if}
+  </footer>
+</div>
+
+{#if isDragging}<div class="drop">Drop to open</div>{/if}
+
+{#if app.dialog?.name === 'programs'}
+  <ProgramsDialog />
+{:else if app.dialog?.name === 'entries'}
+  <EntriesDialog list={app.dialog.list} />
+{:else if app.dialog && project}
+  {#if app.dialog.name === 'options'}
+    <OptionsDialog {project} startsWithChanged={app.dialog.onlyChanged} />
+  {:else if app.dialog.name === 'container'}
+    <ContainerDialog {project} />
+  {:else if app.dialog.name === 'script'}
+    <ScriptDialog {project} />
+  {/if}
+{/if}
+{#if app.menu}<Menu {...app.menu} />{/if}
+
+<style>
+  .app {
+    display: grid;
+    height: 100%;
+    grid-template: 46px minmax(0, 1fr) 28px / 236px minmax(0, 1fr) 384px;
+  }
+
+  main,
+  aside {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  main {
+    background: #161618;
+  }
+
+  aside {
+    border-left: 1px solid var(--line);
+    background: var(--panel);
+  }
+
+  .cards {
+    display: flex;
+    overflow: auto;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .empty {
+    display: grid;
+    align-content: center;
+    background: #161618;
+    color: var(--muted);
+    gap: 4px;
+    grid-column: 2 / -1;
+    justify-items: center;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    font-size: 12px;
+    gap: 14px;
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+
+  .message {
+    flex: 1;
+    color: var(--warm);
+    text-align: right;
+  }
+
+  .drop {
+    position: fixed;
+    z-index: 60;
+    display: grid;
+    border: 2px solid #d4d4d8;
+    margin: 8px;
+    border-radius: 12px;
+    background: rgb(14 14 17 / 70%);
+    font-size: 16px;
+    inset: 0;
+    place-items: center;
+    pointer-events: none;
+  }
+</style>

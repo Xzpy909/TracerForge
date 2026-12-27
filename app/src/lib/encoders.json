@@ -1,0 +1,603 @@
+{
+  "x265": {
+    "categories": [
+      {
+        "name": "Input",
+        "options": [
+          {"type": "text", "label": "HDR10 Info File", "option": "--dhdr10-info", "key": "dhdrinfo"},
+          {"type": "switch", "label": "Limit frames for which tone mapping information is inserted as SEI message", "option": "--dhdr10-opt", "key": "--dhdr10-opt7"},
+          {"type": "choice", "label": "Dolby Vision Profile", "option": "--dolby-vision-profile", "choices": ["Undefined", "5", "8.1", "8.2", "8.4"], "key": "dolbyvisionprofile"},
+          {"type": "text", "label": "Dolby Vision RPU", "option": "--dolby-vision-rpu", "key": "dolbyvisionrpu"},
+          {"type": "text", "label": "Nalu File", "option": "--nalu-file", "key": "--nalu-file10"},
+          {"type": "choice", "label": "Interlace", "option": "--interlace", "choices": ["Unset", "Top Field First", "Bottom Field First"], "values": ["", "tff", "bff"], "key": "--interlace13"},
+          {"type": "switch", "label": "Field Coding", "option": "--field", "off": "--no-field", "key": "--field14"},
+          {"type": "switch", "label": "Dither (High Quality Downscaling)", "option": "--dither", "key": "--dither15"},
+          {"type": "switch", "label": "Copy Pic", "option": "--copy-pic", "off": "--no-copy-pic", "initial": true, "key": "--copy-pic16"}
+        ]
+      },
+      {
+        "name": "Output",
+        "options": [
+          {"type": "choice", "label": "Logging Level", "option": "--log-level", "choices": ["None", "Error", "Warning", "Info", "Debug", "Full"], "values": ["-1", "0", "1", "2", "3", "4"], "initial": 3, "key": "--log-level0"},
+          {"type": "text", "label": "Log File", "option": "--log-file", "key": "--log-file1"},
+          {"type": "choice", "label": "Log File Logging Level", "option": "--log-file-level", "choices": ["None", "Error", "Warning", "Info", "Debug", "Full"], "values": ["-1", "0", "1", "2", "3", "4"], "initial": 3, "key": "--log-file-level2"},
+          {"type": "text", "label": "CSV", "option": "--csv", "key": "--csv3"},
+          {"type": "choice", "label": "CSV Logging Level", "option": "--csv-log-level", "choices": ["Default", "Summary", "Frame"], "isNumbered": true, "key": "--csv-log-level4"}
+        ]
+      },
+      {
+        "name": "Basic",
+        "options": [
+          {"type": "choice", "label": "Mode", "option": "", "choices": ["Bitrate", "Quantizer", "Quality", "Two Pass", "Three Pass"], "initial": 2, "key": "mode"},
+          {"type": "choice", "label": "Preset", "option": "--preset", "choices": ["Ultra Fast", "Super Fast", "Very Fast", "Faster", "Fast", "Medium", "Slow", "Slower", "Very Slow", "Placebo"], "initial": 5, "key": "preset"},
+          {"type": "choice", "label": "Tune", "option": "--tune", "choices": ["None", "PSNR", "SSIM", "Grain", "Fast Decode", "Zero Latency", "Animation"], "key": "tune"},
+          {"type": "choice", "label": "Depth", "option": "--output-depth", "choices": ["8-Bit", "10-Bit", "12-Bit"], "values": ["8", "10", "12"], "initial": 1, "key": "outputdepth"},
+          {"type": "choice", "label": "Profile", "option": "--profile", "choices": ["Automatic", "Main", "Main - Intra", "Main Still Picture", "Main 444 - 8", "Main 444 - Intra", "Main 444 - Still Picture"], "onlyIf": ["outputdepth", [0]], "key": "--profile4"},
+          {"type": "choice", "label": "Profile", "option": "--profile", "choices": ["Automatic", "Main 10", "Main 10 - Intra", "Main 422 - 10", "Main 422 - 10 - Intra", "Main 444 - 10", "Main 444 - 10 - Intra"], "onlyIf": ["outputdepth", [1]], "key": "--profile5"},
+          {"type": "choice", "label": "Profile", "option": "--profile", "choices": ["Automatic", "Main 12", "Main 12 - Intra", "Main 422 - 12", "Main 422 - 12 - Intra", "Main 444 - 12", "Main 444 - 12 - Intra"], "onlyIf": ["outputdepth", [2]], "key": "--profile6"},
+          {"type": "choice", "label": "Level", "option": "--level-idc", "choices": ["Automatic", "1", "2", "2.1", "3", "3.1", "4", "4.1", "5", "5.1", "5.2", "6", "6.1", "6.2", "8.5"], "key": "level"},
+          {"type": "choice", "label": "High Tier", "option": "--high-tier", "off": "--no-high-tier", "choices": ["Undefined", "Yes", "No"], "values": ["", "--high-tier", "--no-high-tier"], "key": "hightier"},
+          {"type": "number", "label": "Quality", "option": "--crf", "range": [0, 51, 0.5, 1], "initial": 28, "start": 20, "onlyIf": ["mode", [1, 2]], "key": "quant"},
+          {"type": "number", "label": "Bitrate", "option": "--bitrate", "range": [0, 1000000, 100], "initial": 5000, "onlyIf": ["mode", [0, 3, 4]], "key": "bitrate"},
+          {"type": "switch", "label": "Ultra HD Blu-ray", "option": "--uhd-bd", "key": "--uhd-bd11"},
+          {"type": "switch", "label": "Allow non conformance", "option": "--allow-non-conformance", "key": "--allow-non-conformance12"}
+        ]
+      },
+      {
+        "name": "Quad-Tree",
+        "options": [
+          {"type": "choice", "label": "Max CU size", "option": "--ctu", "choices": ["64", "32", "16"], "key": "maxcusize"},
+          {"type": "choice", "label": "Min CU size", "option": "--min-cu-size", "choices": ["32", "16", "8"], "key": "mincusize"},
+          {"type": "choice", "label": "Max TU Size", "option": "--max-tu-size", "choices": ["32", "16", "8", "4"], "key": "maxtusize"},
+          {"type": "number", "label": "TU Intra Depth", "option": "--tu-intra-depth", "range": [1, 4], "key": "tuintra"},
+          {"type": "number", "label": "TU Inter Depth", "option": "--tu-inter-depth", "range": [1, 4], "key": "tuinter"},
+          {"type": "number", "label": "Limit TU", "option": "--limit-tu", "range": [0, 4], "key": "limittu"}
+        ]
+      },
+      {
+        "name": "Analysis",
+        "options": [
+          {"type": "choice", "label": "RD", "option": "--rd", "choices": ["0 - SA8D mode and split decisions, intra w/ source pixels", "1 - Recon generated (better intra), RDO merge/skip selection", "2 - RDO splits and merge/skip selection", "3 - RDO mode and split decisions, chroma residual used for sa8d", "4 - Currently same as 3", "5 - Adds RDO prediction decisions", "6 - Currently same as 5"], "isNumbered": true, "key": "rd"},
+          {"type": "number", "label": "Psy RD", "option": "--psy-rd", "range": [0, 5, 0.05, 2], "key": "psyrd"},
+          {"type": "number", "label": "RDOQ Level", "option": "--rdoq-level", "range": [0, 2], "key": "rdoqlevel"},
+          {"type": "number", "label": "Psy RDOQ", "option": "--psy-rdoq", "range": [0, 50, 0.05, 2], "key": "psyrdoq"},
+          {"type": "number", "label": "Dynamic RD", "option": "--dynamic-rd", "range": [0, 4], "key": "--dynamic-rd4"},
+          {"type": "switch", "label": "SSIM RDO", "option": "--ssim-rd", "key": "--ssim-rd5"},
+          {"type": "switch", "label": "RD Refine", "option": "--rd-refine", "off": "--no-rd-refine", "key": "rdrefine"},
+          {"type": "switch", "label": "Early Skip", "option": "--early-skip", "off": "--no-early-skip", "key": "earlyskip"},
+          {"type": "choice", "label": "Recursion Skip", "option": "--rskip", "choices": ["0 - Disabled", "1 - RD Level 0-4 Neighbour costs and CU homogenity, RD Level 5-6 Comparison with inter2Nx2N", "2 - RD Level 0-6 CU edge denstiy"], "values": ["0", "1", "2"], "initial": 1, "key": "rskip"},
+          {"type": "number", "label": "RSkip Edge Threshold", "option": "--rskip-edge-threshold", "range": [0, 100], "initial": 5, "onlyIf": ["rskip", [2]], "key": "--rskip-edge-threshold9"},
+          {"type": "switch", "label": "Only evaluate transform skip for NxN intra predictions (4x4 blocks)", "option": "--tskip-fast", "off": "--no-tskip-fast", "key": "tskipfast"},
+          {"type": "switch", "label": "Skipping split RD analysis", "option": "--splitrd-skip", "key": "--splitrd-skip11"},
+          {"type": "number", "label": "Intra Noise Reduct.", "option": "--nr-intra", "range": [0, 2000, 50], "key": "nrintra"},
+          {"type": "number", "label": "Inter Noise Reduct.", "option": "--nr-inter", "range": [0, 2000, 50], "key": "nrinter"},
+          {"type": "choice", "label": "CTU Info", "option": "--ctu-info", "choices": ["0", "1", "2", "4", "6"], "key": "--ctu-info14"}
+        ]
+      },
+      {
+        "name": "Coding Tool",
+        "options": [
+          {"type": "switch", "label": "Weighted prediction in P slices", "option": "--weightp", "off": "--no-weightp", "key": "weightp"},
+          {"type": "switch", "label": "Weighted prediction in B slices", "option": "--weightb", "off": "--no-weightb", "key": "weightb"},
+          {"type": "switch", "label": "CU Lossless", "option": "--cu-lossless", "key": "culossless"},
+          {"type": "switch", "label": "Hide sign bit of one coeff per TU (rdo)", "option": "--signhide", "off": "--no-signhide", "key": "signhide"},
+          {"type": "switch", "label": "Evaluation of transform skip coding for 4x4 TU coded blocks", "option": "--tskip", "off": "--no-tskip", "key": "tskip"}
+        ]
+      },
+      {
+        "name": "Temporal / Motion Search",
+        "options": [
+          {"type": "number", "label": "Maximum Merge", "option": "--max-merge", "range": [1, 5], "key": "maxmerge"},
+          {"type": "number", "label": "Ref Frames", "option": "--ref", "range": [1, 16], "key": "ref"},
+          {"type": "choice", "label": "Limit References", "option": "--limit-refs", "choices": ["0", "1", "2", "3"], "initial": 3, "key": "limitrefs"},
+          {"type": "choice", "label": "Motion Search Method", "option": "--me", "choices": ["Diamond", "Hexagon", "Uneven Multi-Hexegon", "Star", "SEA", "Full"], "values": ["dia", "hex", "umh", "star", "sea", "full"], "key": "me"},
+          {"type": "choice", "label": "Subpel Refinement", "option": "--subme", "choices": ["0 - HPEL 1/4 - QPEL 0/4 - HPEL SATD false", "1 - HPEL 1/4 - QPEL 1/4 - HPEL SATD false", "2 - HPEL 1/4 - QPEL 1/4 - HPEL SATD true", "3 - HPEL 2/4 - QPEL 1/4 - HPEL SATD true", "4 - HPEL 2/4 - QPEL 2/4 - HPEL SATD true", "5 - HPEL 1/8 - QPEL 1/8 - HPEL SATD true", "6 - HPEL 2/8 - QPEL 1/8 - HPEL SATD true", "7 - HPEL 2/8 - QPEL 2/8 - HPEL SATD true"], "isNumbered": true, "key": "subme"},
+          {"type": "number", "label": "ME Range", "option": "--merange", "range": [0, 99999], "key": "merange"},
+          {"type": "switch", "label": "Analysis of rectangular motion partitions Nx2N and 2NxN", "option": "--rect", "off": "--no-rect", "key": "rect"},
+          {"type": "switch", "label": "Analysis of asymmetric motion partitions", "option": "--amp", "off": "--no-amp", "key": "amp"},
+          {"type": "switch", "label": "Limit Modes", "option": "--limit-modes", "off": "--no-limit-modes", "key": "limitmodes"},
+          {"type": "switch", "label": "Temporal motion vector predictors in P and B slices", "option": "--temporal-mvp", "off": "--no-temporal-mvp", "initial": true, "key": "temporalmvp"},
+          {"type": "switch", "label": "3-level Hierarchical Motion Estimation", "option": "--hme", "off": "--no-hme", "key": "--hme10"},
+          {"type": "text", "label": "HME Search", "option": "--hme-search", "key": "--hme-search11"},
+          {"type": "text", "label": "HME Range", "option": "--hme-range", "initial": "16,32,48", "key": "--hme-range12"}
+        ]
+      },
+      {
+        "name": "Spatial / Intra",
+        "options": [
+          {"type": "switch", "label": "Strong intra smoothing for 32x32 intra blocks", "option": "--strong-intra-smoothing", "off": "--no-strong-intra-smoothing", "initial": true, "key": "strongintrasmoothing"},
+          {"type": "switch", "label": "Constrained Intra Prediction", "option": "--constrained-intra", "off": "--no-constrained-intra", "initial": false, "key": "--constrained-intra1"},
+          {"type": "switch", "label": "Evaluate intra modes in B slices", "option": "--b-intra", "off": "--no-b-intra", "key": "bintra"},
+          {"type": "switch", "label": "Fast Intra", "option": "--fast-intra", "off": "--no-fast-intra", "key": "fastintra"},
+          {"type": "number", "label": "RD Penalty", "option": "--rdpenalty", "range": [0, 2], "key": "rdpenalty"}
+        ]
+      },
+      {
+        "name": "Slice Decision",
+        "options": [
+          {"type": "switch", "label": "Open GOP", "option": "--open-gop", "off": "--no-open-gop", "initial": true, "key": "opengop"},
+          {"type": "switch", "label": "CRA to all frames", "option": "--cra-nal", "onlyIf": ["keyint", [1]], "key": "--cra-nal1"},
+          {"type": "number", "label": "Max GOP Size", "option": "--keyint", "range": [0, 10000, 10], "initial": 250, "key": "keyint"},
+          {"type": "number", "label": "Min GOP Size", "option": "--min-keyint", "range": [0, 10000, 10], "key": "minkeyint"},
+          {"type": "number", "label": "Gop Lookahead", "option": "--gop-lookahead", "key": "--gop-lookahead4"},
+          {"type": "number", "label": "Scenecut", "option": "--scenecut", "range": [0, 900, 10], "key": "scenecut"},
+          {"type": "number", "label": "Scenecut Bias", "option": "--scenecut-bias", "range": [0, 100, 1, 1], "initial": 5, "key": "--scenecut-bias6"},
+          {"type": "switch", "label": "Scenecut detection using luma edge and chroma histograms", "option": "--hist-scenecut", "off": "--no-hist-scenecut", "key": "--hist-scenecut7"},
+          {"type": "switch", "label": "Detection and handling of fade-in regions", "option": "--fades", "key": "--fades8"},
+          {"type": "choice", "label": "Scenecut Aware Qp", "option": "--scenecut-aware-qp", "choices": ["0 - Disabled", "1 - Forward masking, applies after the scenecut.", "2 - Backward masking, applies before the scenecut.", "3 - Bi-directional masking, applies before and after the scenecut."], "isNumbered": true, "initial": 0, "onlyIf": ["mode", [3, 4]], "key": "scenecutawareqp"},
+          {"type": "number", "label": "Radl", "option": "--radl", "key": "--radl10"},
+          {"type": "switch", "label": "Intra Refresh", "option": "--intra-refresh", "key": "intrarefresh"}
+        ]
+      },
+      {
+        "name": "Slice Decision 2",
+        "options": [
+          {"type": "number", "label": "RC Lookahead", "option": "--rc-lookahead", "range": [0, 250, 5], "key": "rclookahead"},
+          {"type": "number", "label": "Lookahead Slices", "option": "--lookahead-slices", "range": [0, 16], "key": "lookaheadslices"},
+          {"type": "number", "label": "Lookahead Threads", "option": "--lookahead-threads", "key": "--lookahead-threads2"},
+          {"type": "number", "label": "B-Frames", "option": "--bframes", "range": [0, 16], "key": "bframes"},
+          {"type": "number", "label": "B-Frame Bias", "option": "--bframe-bias", "range": [-90, 100], "key": "bframebias"},
+          {"type": "choice", "label": "B-Adapt", "option": "--b-adapt", "choices": ["None", "Fast", "Full"], "isNumbered": true, "key": "badapt"},
+          {"type": "switch", "label": "B-Pyramid", "option": "--b-pyramid", "off": "--no-b-pyramid", "initial": true, "key": "bpyramid"},
+          {"type": "switch", "label": "HRD Concat", "option": "--hrd-concat", "initial": false, "key": "--hrd-concat7"},
+          {"type": "text", "label": "QP File", "option": "--qpfile", "key": "--qpfile8"},
+          {"type": "choice", "label": "Force Flush", "option": "--force-flush", "choices": ["Flush the encoder only when all the input pictures are over", "Flush all the frames even when the input is not over", "Flush the slicetype decided frames only"], "isNumbered": true, "key": "--force-flush9"}
+        ]
+      },
+      {
+        "name": "Rate Control",
+        "options": [
+          {"type": "number", "label": "Minimum CRF", "option": "--crf-min", "initial": 0, "key": "crfmin"},
+          {"type": "number", "label": "Maximum CRF", "option": "--crf-max", "initial": 51, "key": "crfmax"},
+          {"type": "number", "label": "VBV Bufsize", "option": "--vbv-bufsize", "range": [0, 1000000, 100], "key": "vbvbufsize"},
+          {"type": "number", "label": "VBV Maxrate", "option": "--vbv-maxrate", "range": [0, 1000000, 100], "key": "vbvmaxrate"},
+          {"type": "number", "label": "VBV Init", "option": "--vbv-init", "range": [0.5, 1, 0.1, 1], "initial": 0.9, "key": "--vbv-init4"},
+          {"type": "number", "label": "VBV End", "option": "--vbv-end", "range": [0, 1, 0.1, 1], "key": "--vbv-end5"},
+          {"type": "number", "label": "VBV Adjust", "option": "--vbv-end-fr-adj", "range": [0, 1, 0.1, 1], "key": "--vbv-end-fr-adj6"},
+          {"type": "number", "label": "Min VBV Fullness", "option": "--min-vbv-fullness", "range": [0, 100, 1, 1], "initial": 50, "key": "--min-vbv-fullness7"},
+          {"type": "number", "label": "Max VBV Fullness", "option": "--max-vbv-fullness", "range": [0, 100, 1, 1], "initial": 80, "key": "--max-vbv-fullness8"},
+          {"type": "number", "label": "Chunk Start", "option": "--chunk-start", "key": "chunkstart"},
+          {"type": "number", "label": "Chunk End", "option": "--chunk-end", "key": "chunkend"},
+          {"type": "switch", "label": "Lossless", "option": "--lossless", "key": "--lossless11"},
+          {"type": "switch", "label": "Multipass analysis refinement along with multipass ratecontrol", "option": "--multi-pass-opt-analysis", "key": "multipassoptanalysis"},
+          {"type": "switch", "label": "Multipass refinement of qp based on distortion data", "option": "--multi-pass-opt-distortion", "key": "multipassoptdistortion"},
+          {"type": "switch", "label": "VBV Live Multi Pass", "option": "--vbv-live-multi-pass", "key": "--vbv-live-multi-pass14"},
+          {"type": "switch", "label": "Analyze SRC Pics", "option": "--analyze-src-pics", "off": "--no-analyze-src-pics", "key": "--analyze-src-pics15"}
+        ]
+      },
+      {
+        "name": "Rate Control 2",
+        "options": [
+          {"type": "switch", "label": "Slow Firstpass", "option": "--slow-firstpass", "off": "--no-slow-firstpass", "initial": true, "key": "slowpass"},
+          {"type": "switch", "label": "Strict CBR", "option": "--strict-cbr", "key": "--strict-cbr1"},
+          {"type": "text", "label": "Analysis Save", "option": "--analysis-save", "key": "--analysis-save2"},
+          {"type": "text", "label": "Analysis Load", "option": "--analysis-load", "key": "--analysis-load3"},
+          {"type": "text", "label": "Analysis Reuse File", "option": "--analysis-reuse-file", "key": "--analysis-reuse-file4"},
+          {"type": "choice", "label": "Save Reuse Level", "option": "--analysis-save-reuse-level", "choices": [" 0 - Default", " 1 - Lookahead information", " 2 - Level 1 + intra/inter modes, ref's", " 3 - Level 1 + intra/inter modes, ref's", " 4 - Level 1 + intra/inter modes, ref's", " 5 - Level 2 + rect-amp", " 6 - Level 2 + rect-amp", " 7 - Level 5 + AVC size CU refinement", " 8 - Level 5 + AVC size Full CU analysis-info", " 9 - Level 5 + AVC size Full CU analysis-info", "10 - Level 5 + Full CU analysis-info"], "isNumbered": true, "key": "--analysis-save-reuse-level5"},
+          {"type": "choice", "label": "Load Reuse Level", "option": "--analysis-load-reuse-level", "choices": [" 0 - Default", " 1 - Lookahead information", " 2 - Level 1 + intra/inter modes, ref's", " 3 - Level 1 + intra/inter modes, ref's", " 4 - Level 1 + intra/inter modes, ref's", " 5 - Level 2 + rect-amp", " 6 - Level 2 + rect-amp", " 7 - Level 5 + AVC size CU refinement", " 8 - Level 5 + AVC size Full CU analysis-info", " 9 - Level 5 + AVC size Full CU analysis-info", "10 - Level 5 + Full CU analysis-info"], "isNumbered": true, "key": "--analysis-load-reuse-level6"},
+          {"type": "text", "label": "Refine Analysis Type", "option": "--refine-analysis-type", "key": "--refine-analysis-type7"},
+          {"type": "number", "label": "Scale Factor", "option": "--scale-factor", "key": "--scale-factor8"},
+          {"type": "number", "label": "Refine Intra", "option": "--refine-intra", "range": [0, 4], "key": "--refine-intra9"},
+          {"type": "number", "label": "Refine Inter", "option": "--refine-inter", "range": [0, 3], "key": "--refine-inter10"},
+          {"type": "switch", "label": "Dynamic Refine", "option": "--dynamic-refine", "key": "--dynamic-refine11"},
+          {"type": "choice", "label": "Refine MV", "option": "--refine-mv", "choices": ["Disabled", "Level 1: Search around scaled MV", "Level 2: Level 1 + Search around best AMVP cand", "Level 3: Level 2 + Search around the other AMVP cand"], "isNumbered": true, "key": "--refine-mv12"},
+          {"type": "switch", "label": "Store/normalize ctu distortion in analysis-save/load.", "option": "--refine-ctu-distortion", "isNumbered": true, "key": "refinectudistortion"}
+        ]
+      },
+      {
+        "name": "Rate Control 3",
+        "options": [
+          {"type": "choice", "label": "AQ Mode", "option": "--aq-mode", "isNumbered": true, "initial": 2, "choices": ["0: Disabled", "1: AQ enabled", "2: AQ enabled with auto-variance", "3: AQ enabled with auto-variance with bias to dark scenes", "4: AQ enabled with auto-variance and edge information"], "key": "aqmode"},
+          {"type": "switch", "label": "Mode for HEVC Adaptive Quantization", "option": "--hevc-aq", "initial": false, "key": "--hevc-aq1"},
+          {"type": "number", "label": "AQ Strength", "option": "--aq-strength", "range": [0, 3, 0.05, 2], "key": "aqstrength"},
+          {"type": "number", "label": "QP Adaptation Range", "option": "--qp-adaptation-range", "range": [1, 6, 0.05, 2], "initial": 1.0, "key": "qpadaptationrange"},
+          {"type": "switch", "label": "AQ Motion", "option": "--aq-motion", "key": "--aq-motion5"},
+          {"type": "switch", "label": "Segment based rate control", "option": "--sbrc", "off": "--no-sbrc", "key": "--sbrc6"},
+          {"type": "choice", "label": "QG Size", "option": "--qg-size", "choices": ["64", "32", "16", "8"], "initial": 1, "key": "qgsize"},
+          {"type": "number", "label": "IP Ratio", "option": "--ipratio", "range": [0, 1000, 0.05, 2], "key": "ipratio"},
+          {"type": "number", "label": "PB Ratio", "option": "--pbratio", "range": [0, 1000, 0.05, 2], "key": "pbratio"},
+          {"type": "number", "label": "QComp", "option": "--qcomp", "range": [0.5, 1, 0.01, 2], "key": "qcomp"},
+          {"type": "number", "label": "QP Minimum", "option": "--qpmin", "range": [0, 68, 1, 0], "initial": 0, "key": "qpmin"},
+          {"type": "number", "label": "QP Maximum", "option": "--qpmax", "range": [1, 69, 1, 0], "initial": 69, "key": "qpmax"},
+          {"type": "number", "label": "QP Step", "option": "--qpstep", "range": [1, 70, 1, 0], "initial": 4, "key": "qpstep"}
+        ]
+      },
+      {
+        "name": "Rate Control 4",
+        "options": [
+          {"type": "number", "label": "CB QP Offset", "option": "--cbqpoffs", "range": [-12, 12], "key": "--cbqpoffs0"},
+          {"type": "number", "label": "CR QP Offset", "option": "--crqpoffs", "range": [-12, 12], "key": "--crqpoffs1"},
+          {"type": "number", "label": "Temporally Blur Quants", "option": "--qblur", "range": [0, 1, 0.05, 2], "initial": 0.5, "key": "--qblur2"},
+          {"type": "number", "label": "Temporally Blur Complexity", "option": "--cplxblur", "range": [0, 100, 0.5, 1], "initial": 20, "key": "--cplxblur3"},
+          {"type": "text", "label": "Scaling List", "option": "--scaling-list", "key": "--scaling-list4"},
+          {"type": "text", "label": "Lambda File", "option": "--lambda-file", "key": "--lambda-file5"}
+        ]
+      },
+      {
+        "name": "Foveated Encoding",
+        "options": [
+          {"type": "number", "label": "Fovea Gaze X", "option": "--fovea-gaze", "range": [-1, 99999, 1, 0], "initial": -1, "key": "foveagazex"},
+          {"type": "number", "label": "Fovea Gaze Y", "option": "--fovea-gaze", "range": [-1, 99999, 1, 0], "initial": -1, "key": "foveagazey"},
+          {"type": "number", "label": "Fovea Delta", "option": "--fovea-delta", "range": [0, 99999, 0.1, 1], "initial": 0, "key": "foveadelta"},
+          {"type": "number", "label": "Fovea Sigma", "option": "--fovea-sigma", "range": [0, 99999, 0.1, 1], "initial": 0, "key": "foveasigma"},
+          {"type": "text", "label": "Fovea Gaze File", "option": "--fovea-gaze-file", "key": "foveagazefile"},
+          {"type": "switch", "label": "CU Tree", "option": "--cutree", "off": "--no-cutree", "initial": true, "key": "cutree"},
+          {"type": "switch", "label": "Specialised ratecontrol for film grain content", "option": "--rc-grain", "off": "--no-rc-grain", "key": "rcgrain"},
+          {"type": "switch", "label": "VBV algorithm to be consistent across runs", "option": "--const-vbv", "off": "--no-const-vbv", "key": "constvbv"},
+          {"type": "text", "label": "Zones", "option": "--zones", "key": "--zones8"},
+          {"type": "text", "label": "Zone File", "option": "--zonefile", "key": "--zonefile9"},
+          {"type": "number", "label": "Max AU size", "option": "--max-ausize-factor", "range": [0.5, 1, 0.1, 1], "initial": 1, "key": "maxausizefactor"}
+        ]
+      },
+      {
+        "name": "Loop Filter",
+        "options": [
+          {"type": "switch", "label": "Deblocking", "option": "--deblock", "off": "--no-deblock", "key": "deblock"},
+          {"type": "number", "label": "Strength", "option": "", "range": [-6, 6], "key": "deblocka"},
+          {"type": "number", "label": "Threshold", "option": "", "range": [-6, 6], "key": "deblockb"},
+          {"type": "switch", "label": "Sample Adaptive Offset", "option": "--sao", "off": "--no-sao", "key": "sao"},
+          {"type": "switch", "label": "Specify how to handle depencency between SAO and deblocking filter", "option": "--sao-non-deblock", "key": "saonondeblock"},
+          {"type": "switch", "label": "Limit Sample Adaptive Offset", "option": "--limit-sao", "key": "--limit-sao5"},
+          {"type": "choice", "label": "Selective SAO", "option": "--selective-sao", "choices": ["0 - Disable SAO for all slices", "1 - Enable SAO only for I-slices", "2 - Enable SAO for I-slices & P-slices", "3 - Enable SAO for all reference slices", "4 - Enable SAO for all slices"], "isNumbered": true, "initial": 0, "key": "--selective-sao6"}
+        ]
+      },
+      {
+        "name": "VUI",
+        "options": [
+          {"type": "text", "label": "Sample Aspect Ratio", "option": "--sar", "initial": "auto", "key": "--sar0"},
+          {"type": "choice", "label": "Display Window", "option": "--display-window", "choices": ["Undefined", "Left", "Top", "Right", "Bottom"], "key": "--display-window1"},
+          {"type": "choice", "label": "Overscan", "option": "--overscan", "choices": ["Undefined", "Show", "Crop"], "key": "--overscan2"},
+          {"type": "choice", "label": "Videoformat", "option": "--videoformat", "choices": ["Undefined", "Component", "PAL", "NTSC", "SECAM", "MAC"], "key": "--videoformat3"},
+          {"type": "choice", "label": "Range", "option": "--range", "choices": ["Undefined", "Limited", "Full"], "key": "range"},
+          {"type": "choice", "label": "Colorprim", "option": "--colorprim", "choices": ["Undefined", "BT 2020", "BT 470 BG", "BT 470 M", "BT 709", "Film", "SMPTE 170 M", "SMPTE 240 M", "SMPTE 428", "SMPTE 431", "SMPTE 432"], "key": "colorprim"},
+          {"type": "choice", "label": "Transfer", "option": "--transfer", "choices": ["Undefined", "ARIB-STD-B67", "BT 1361 E", "BT 2020-10", "BT 2020-12", "BT 470 BG", "BT 470 M", "BT 709", "IEC 61966-2-1", "IEC 61966-2-4", "Linear", "Log 100", "Log 316", "SMPTE 170 M", "SMPTE 2084", "SMPTE 240 M", "SMPTE 428"], "key": "transfer"},
+          {"type": "choice", "label": "Colormatrix", "option": "--colormatrix", "choices": ["Undefined", "BT 2020 C", "BT 2020 NC", "BT 470 BG", "BT 709", "Chroma-Derived-C", "Chroma-Derived-NC", "FCC", "GBR", "ICTCP", "SMPTE 170 M", "SMPTE 2085", "SMPTE 240 M", "YCgCo"], "key": "colormatrix"},
+          {"type": "choice", "label": "Chromaloc", "option": "--chromaloc", "choices": ["Undefined", "0", "1", "2", "3", "4", "5"], "values": ["", "0", "1", "2", "3", "4", "5"], "initial": 0, "key": "chromaloc"}
+        ]
+      },
+      {
+        "name": "VUI 2",
+        "options": [
+          {"type": "text", "label": "Master Display", "option": "--master-display", "key": "masterdisplay"},
+          {"type": "number", "label": "Maximum CLL", "option": "--max-cll", "range": [0, 99999, 50], "key": "maxcll"},
+          {"type": "number", "label": "Maximum FALL", "option": "--max-cll", "range": [0, 99999, 50], "key": "maxfall"},
+          {"type": "switch", "label": "Emit content light level info SEI", "option": "--cll", "off": "--no-cll", "initial": true, "key": "--cll3"},
+          {"type": "choice", "label": "HDR10", "option": "--hdr10", "off": "--no-hdr10", "choices": ["Undefined", "Yes", "No"], "values": ["", "--hdr10", "--no-hdr10"], "key": "hdr10"},
+          {"type": "switch", "label": "Block-level luma and chroma QP optimization for HDR10 content", "option": "--hdr10-opt", "off": "--no-hdr10-opt", "key": "--hdr10-opt5"},
+          {"type": "number", "label": "Minimum Luma", "option": "--min-luma", "key": "minluma"},
+          {"type": "number", "label": "Maximum Luma", "option": "--max-luma", "key": "maxluma"}
+        ]
+      },
+      {
+        "name": "Bitstream",
+        "options": [
+          {"type": "switch", "label": "Repeat Headers", "option": "--repeat-headers", "key": "repeatheaders"},
+          {"type": "switch", "label": "Info", "option": "--info", "off": "--no-info", "initial": true, "key": "info"},
+          {"type": "switch", "label": "HRD", "option": "--hrd", "key": "hrd"},
+          {"type": "switch", "label": "Recovery SEI", "option": "--idr-recovery-sei", "initial": false, "key": "--idr-recovery-sei3"},
+          {"type": "switch", "label": "Single SEI", "option": "--single-sei", "initial": false, "key": "--single-sei4"},
+          {"type": "switch", "label": "Temporal Layers", "option": "--temporal-layers", "key": "--temporal-layers5"},
+          {"type": "switch", "label": "AUD", "option": "--aud", "key": "aud"},
+          {"type": "switch", "label": "Emit end of bitstream nal unit", "option": "--eob", "off": "--no-eob", "key": "--eob7"},
+          {"type": "switch", "label": "Emit end of sequence nal unit", "option": "--eos", "off": "--no-eos", "key": "--eos8"}
+        ]
+      },
+      {
+        "name": "Bitstream 2",
+        "options": [
+          {"type": "choice", "label": "Hash", "option": "--hash", "choices": ["None", "MD5", "CRC", "Checksum"], "isNumbered": true, "key": "hash"},
+          {"type": "number", "label": "Alternative transfer SEI", "option": "--atc-sei", "range": [-1, 99, 1], "initial": -1, "key": "atcsei"},
+          {"type": "number", "label": "Picture structure in SEI", "option": "--pic-struct", "range": [-1, 12, 1], "initial": -1, "key": "--pic-struct2"},
+          {"type": "number", "label": "Maximum Picture Order Count", "option": "--log2-max-poc-lsb", "initial": 8, "key": "--log2-max-poc-lsb3"},
+          {"type": "switch", "label": "VUI Timing Info", "option": "--vui-timing-info", "off": "--no-vui-timing-info", "initial": true, "key": "--vui-timing-info4"},
+          {"type": "switch", "label": "VUI HRD Info", "option": "--vui-hrd-info", "off": "--no-vui-hrd-info", "initial": true, "key": "--vui-hrd-info5"},
+          {"type": "switch", "label": "Optimize QP in PPS", "option": "--opt-qp-pps", "initial": false, "key": "--opt-qp-pps6"},
+          {"type": "switch", "label": "Optimize L0 and L1 Ref List Length in PPS", "option": "--opt-ref-list-length-pps", "initial": false, "key": "--opt-ref-list-length-pps7"},
+          {"type": "switch", "label": "Storing", "option": "--multi-pass-opt-rps", "initial": false, "key": "--multi-pass-opt-rps8"},
+          {"type": "switch", "label": "Optimize CU level QPs", "option": "--opt-cu-delta-qp", "initial": false, "key": "--opt-cu-delta-qp9"}
+        ]
+      },
+      {
+        "name": "Statistic",
+        "options": [
+          {"type": "switch", "label": "SSIM", "option": "--ssim", "key": "--ssim0"},
+          {"type": "switch", "label": "PSNR", "option": "--psnr", "key": "--psnr1"}
+        ]
+      },
+      {
+        "name": "Reconstructed Video",
+        "options": [
+          {"type": "text", "label": "Recon File", "option": "--recon", "key": "--recon0"},
+          {"type": "number", "label": "Recon Depth", "option": "--recon-depth", "key": "--recon-depth1"},
+          {"type": "switch", "label": "Lowpass DCT", "option": "--lowpass-dct", "key": "--lowpass-dct2"},
+          {"type": "switch", "label": "Frame Duplication", "option": "--frame-dup", "key": "--frame-dup3"},
+          {"type": "number", "label": "PSNR Threshold", "option": "--dup-threshold", "range": [1, 99], "initial": 70, "key": "--dup-threshold4"},
+          {"type": "switch", "label": "GOP-based Temporal Filter", "option": "--mcstf", "off": "--no-mcstf", "initial": false, "key": "--mcstf5"},
+          {"type": "number", "label": "Maximum number of range for MCSTF", "option": "--mcstf-ref-range", "range": [0, 4], "initial": 2, "key": "mcstfrefrange"},
+          {"type": "switch", "label": "Skip MCSTF for GOPs estimated as clean (low noise)", "option": "--selective-mcstf", "off": "--no-selective-mcstf", "initial": false, "key": "--selective-mcstf7"},
+          {"type": "switch", "label": "Alpha channel support", "option": "--alpha", "isNumbered": true, "initial": false, "key": "--alpha8"},
+          {"type": "choice", "label": "Format", "option": "--format", "choices": ["Normal", "Side-by-Side", "Over-Under"], "isNumbered": true, "initial": 0, "key": "format"},
+          {"type": "choice", "label": "Screen Content Coding", "option": "--scc", "choices": ["0 - Disabled", "1 - Intrablockcopy fast search with 1x2 CTUs search range", "2 - Intrablockcopy full search"], "isNumbered": true, "initial": 0, "key": "screencontentcoding"},
+          {"type": "text", "label": "ABR Ladder File", "option": "--abr-ladder", "key": "--abr-ladder11"}
+        ]
+      },
+      {
+        "name": "Performance",
+        "options": [
+          {"type": "text", "label": "ASM", "option": "--asm", "off": "--no-asm", "key": "--asm0"},
+          {"type": "text", "label": "Pools", "option": "--pools", "key": "--pools1"},
+          {"type": "number", "label": "Slices", "option": "--slices", "initial": 1, "key": "--slices2"},
+          {"type": "number", "label": "Frame Threads", "option": "--frame-threads", "key": "framethreads"},
+          {"type": "switch", "label": "Wavefront Parallel Processing", "option": "--wpp", "off": "--no-wpp", "initial": true, "key": "wpp"}
+        ]
+      },
+      {
+        "name": "Custom",
+        "options": [
+          {"type": "text", "label": "Custom", "option": "", "key": "custom"}
+        ]
+      }
+    ],
+    "base": {"aqmode": 2, "aqstrength": 1, "cutree": true, "deblock": true, "deblocka": 0, "deblockb": 0, "framethreads": 0, "ipratio": 1.4, "limitmodes": false, "limitrefs": 3, "limittu": 0, "lookaheadslices": 8, "maxcusize": 0, "mcstfrefrange": 2, "merange": 57, "mincusize": 2, "pbratio": 1.3, "psyrd": 2.0, "psyrdoq": 0, "qcomp": 0.6, "rskip": 1, "tskip": false},
+    "presets": {
+      "0": {"me": 0, "amp": false, "aqmode": 0, "aqstrength": 0, "badapt": 0, "bframes": 3, "bintra": false, "earlyskip": true, "fastintra": true, "limitrefs": 0, "maxcusize": 1, "maxmerge": 2, "mcstfrefrange": 1, "mincusize": 1, "rclookahead": 5, "rd": 2, "rdoqlevel": 0, "rect": false, "ref": 1, "sao": false, "scenecut": 0, "signhide": false, "subme": 0, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": false},
+      "1": {"me": 1, "amp": false, "aqmode": 0, "aqstrength": 0, "badapt": 0, "bframes": 3, "bintra": false, "earlyskip": true, "fastintra": true, "limitrefs": 0, "maxcusize": 1, "maxmerge": 2, "rclookahead": 10, "rd": 2, "rdoqlevel": 0, "rect": false, "ref": 1, "sao": false, "scenecut": 40, "signhide": true, "subme": 1, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": false},
+      "2": {"me": 1, "amp": false, "badapt": 0, "bframes": 4, "bintra": false, "earlyskip": true, "fastintra": true, "maxmerge": 2, "rclookahead": 15, "rd": 2, "rdoqlevel": 0, "rect": false, "ref": 2, "sao": true, "scenecut": 40, "signhide": true, "subme": 1, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": true},
+      "3": {"me": 1, "amp": false, "badapt": 0, "bframes": 4, "bintra": false, "earlyskip": true, "fastintra": true, "maxmerge": 2, "rclookahead": 15, "rd": 2, "rdoqlevel": 0, "rect": false, "ref": 2, "sao": true, "scenecut": 40, "signhide": true, "subme": 2, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": true},
+      "4": {"me": 1, "amp": false, "badapt": 0, "bframes": 4, "bintra": false, "earlyskip": false, "fastintra": true, "maxmerge": 2, "rclookahead": 15, "rd": 2, "rdoqlevel": 0, "rect": false, "ref": 3, "sao": true, "scenecut": 40, "signhide": true, "subme": 2, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": true},
+      "5": {"me": 1, "amp": false, "badapt": 2, "bframes": 4, "bintra": true, "earlyskip": true, "fastintra": false, "limitrefs": 1, "maxmerge": 3, "rclookahead": 20, "rd": 3, "rdoqlevel": 0, "rect": false, "ref": 3, "sao": true, "scenecut": 40, "signhide": true, "subme": 2, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": true},
+      "6": {"me": 3, "amp": false, "badapt": 2, "bframes": 4, "bintra": false, "earlyskip": false, "fastintra": false, "limitmodes": true, "lookaheadslices": 4, "maxmerge": 3, "psyrdoq": 1, "rclookahead": 25, "rd": 4, "rdoqlevel": 2, "rect": true, "ref": 4, "sao": true, "scenecut": 40, "signhide": true, "subme": 3, "tuinter": 1, "tuintra": 1, "weightb": false, "weightp": true},
+      "7": {"me": 3, "amp": true, "badapt": 2, "bframes": 8, "bintra": true, "earlyskip": false, "fastintra": false, "limitmodes": true, "limitrefs": 1, "limittu": 4, "lookaheadslices": 1, "maxmerge": 4, "psyrdoq": 1, "rclookahead": 40, "rd": 6, "rdoqlevel": 2, "rect": true, "ref": 5, "sao": true, "scenecut": 40, "signhide": true, "subme": 4, "tuinter": 3, "tuintra": 3, "weightb": true, "weightp": true},
+      "8": {"me": 3, "amp": true, "badapt": 2, "bframes": 8, "bintra": true, "earlyskip": false, "fastintra": false, "limitrefs": 0, "lookaheadslices": 1, "maxmerge": 5, "psyrdoq": 1, "rclookahead": 40, "rd": 6, "rdoqlevel": 2, "rect": true, "ref": 5, "sao": true, "scenecut": 40, "signhide": true, "subme": 4, "tuinter": 3, "tuintra": 3, "weightb": true, "weightp": true},
+      "9": {"me": 3, "amp": true, "badapt": 2, "bframes": 8, "bintra": true, "earlyskip": false, "fastintra": false, "limitrefs": 0, "lookaheadslices": 1, "maxmerge": 5, "merange": 92, "rclookahead": 60, "rd": 6, "rdoqlevel": 2, "rect": true, "ref": 5, "rskip": 0, "sao": true, "scenecut": 40, "signhide": true, "subme": 5, "tuinter": 4, "tuintra": 4, "tskip": true, "weightb": true, "weightp": true}
+    },
+    "tunes": {
+      "1": {"aqstrength": 0.0, "psyrd": 0.0, "psyrdoq": 0.0, "cutree": false},
+      "2": {"aqmode": 2, "psyrd": 0.0, "psyrdoq": 0.0},
+      "3": {"ipratio": 1.1, "pbratio": 1, "cutree": false, "aqmode": 0, "qpstep": 1, "rcgrain": true, "psyrd": 4, "psyrdoq": 10, "rskip": 0, "sao": false, "constvbv": true},
+      "4": {"deblock": false, "sao": false, "weightp": false, "weightb": false, "bintra": false},
+      "5": {"badapt": 0, "bframes": 0, "rclookahead": 0, "scenecut": 0, "cutree": false, "framethreads": 1},
+      "6": {"psyrd": 0.4, "aqstrength": 0.4, "deblock": true, "deblocka": 1, "deblockb": 1}
+    }
+  },
+  "x264": {
+    "categories": [
+      {
+        "name": "Basic",
+        "options": [
+          {"type": "choice", "label": "Mode", "option": "--bitrate", "choices": ["Bitrate", "Quantizer", "Quality", "Two Pass", "Three Pass"], "initial": 2, "key": "mode"},
+          {"type": "choice", "label": "Preset", "option": "--preset", "choices": ["Ultra Fast", "Super Fast", "Very Fast", "Faster", "Fast", "Medium", "Slow", "Slower", "Very Slow", "Placebo"], "initial": 5, "key": "preset"},
+          {"type": "choice", "label": "Tune", "option": "--tune", "choices": ["None", "Film", "Animation", "Grain", "Still Image", "PSNR", "SSIM", "Fast Decode", "Zero Latency", "TouHou"], "key": "tune"},
+          {"type": "choice", "label": "Depth", "option": "--output-depth", "choices": ["8-Bit", "10-Bit"], "values": ["8", "10"], "key": "--output-depth3"},
+          {"type": "choice", "label": "Profile", "option": "--profile", "choices": ["Automatic", "Baseline", "Main", "High", "High 10", "High 422", "High 444"], "key": "profile"},
+          {"type": "choice", "label": "Level", "option": "--level", "choices": ["Automatic", "1", "1.1", "1.2", "1.3", "2", "2.1", "2.2", "3", "3.1", "3.2", "4", "4.1", "4.2", "5", "5.1", "5.2", "6", "6.1", "6.2"], "key": "--level5"},
+          {"type": "number", "label": "Quality", "option": "--crf", "range": [0, 69, 0.5, 1], "initial": 23, "start": 20, "onlyIf": ["mode", [1, 2]], "key": "quant"},
+          {"type": "number", "label": "Bitrate", "option": "--bitrate", "range": [0, 1000000, 100], "initial": 5000, "onlyIf": ["mode", [0, 3, 4]], "key": "bitrate"}
+        ]
+      },
+      {
+        "name": "Analysis",
+        "options": [
+          {"type": "choice", "label": "Trellis", "option": "--trellis", "choices": ["Disabled", "Enabled only on the final encode of a MB", "Enabled on all mode decisions"], "isNumbered": true, "key": "trellis"},
+          {"type": "choice", "label": "Quant Matrice Preset", "option": "--cqm", "choices": ["Flat", "JVT"], "key": "cqm"},
+          {"type": "switch", "label": "I4x4", "option": "--partitions", "key": "i4x4"},
+          {"type": "switch", "label": "P4x4", "option": "--partitions", "key": "p4x4"},
+          {"type": "switch", "label": "B8x8", "option": "--partitions", "key": "b8x8"},
+          {"type": "switch", "label": "I8x8", "option": "--partitions", "key": "i8x8"},
+          {"type": "switch", "label": "P8x8", "option": "--partitions", "key": "p8x8"},
+          {"type": "switch", "label": "8x8dct", "option": "--8x8dct", "off": "--no-8x8dct", "key": "_8x8dct"},
+          {"type": "switch", "label": "Psy RD", "option": "--psy-rd", "off": "--no-psy", "key": "psy"},
+          {"type": "number", "label": "RD", "option": "", "range": [0, 10, 0.05, 2], "key": "psyrd"},
+          {"type": "number", "label": "Trellis", "option": "", "range": [0, 10, 0.05, 2], "key": "psytrellis"},
+          {"type": "switch", "label": "Fast Pskip", "option": "", "off": "--no-fast-pskip", "key": "fastpskip"},
+          {"type": "switch", "label": "Mixed References", "option": "", "off": "--no-mixed-refs", "key": "mixedrefs"}
+        ]
+      },
+      {
+        "name": "Analysis 2",
+        "options": [
+          {"type": "number", "label": "Deadzone Inter", "option": "--deadzone-inter", "range": [0, 32], "key": "deadzoneinter"},
+          {"type": "number", "label": "Deadzone Intra", "option": "--deadzone-intra", "range": [0, 32], "key": "deadzoneintra"},
+          {"type": "number", "label": "MV Range", "option": "--mvrange", "initial": -1, "key": "--mvrange2"},
+          {"type": "number", "label": "MV Range Thread", "option": "--mvrange-thread", "initial": -1, "key": "--mvrange-thread3"},
+          {"type": "number", "label": "Noise Reduction", "option": "--nr", "key": "--nr4"}
+        ]
+      },
+      {
+        "name": "Rate Control",
+        "options": [
+          {"type": "text", "label": "Zones", "option": "--zones", "key": "--zones0"},
+          {"type": "choice", "label": "AQ Mode", "option": "--aq-mode", "choices": ["Disabled", "Variance AQ", "Auto-variance AQ", "Auto-variance AQ with bias to dark scenes"], "isNumbered": true, "key": "aqmode"},
+          {"type": "number", "label": "AQ Strength", "option": "--aq-strength", "range": [0, 10, 0.1, 1], "key": "aqstrength"},
+          {"type": "number", "label": "IP Ratio", "option": "--ipratio", "range": [0, 10, 0.1, 1], "key": "ipratio"},
+          {"type": "number", "label": "PB Ratio", "option": "--pbratio", "range": [0, 10, 0.1, 1], "key": "pbratio"},
+          {"type": "number", "label": "QComp", "option": "--qcomp", "range": [0, 10, 0.1, 1], "key": "qcomp"},
+          {"type": "number", "label": "VBV Maxrate", "option": "--vbv-maxrate", "key": "--vbv-maxrate7"},
+          {"type": "number", "label": "VBV Bufsize", "option": "--vbv-bufsize", "key": "--vbv-bufsize8"},
+          {"type": "number", "label": "VBV Init", "option": "--vbv-init", "range": [0.5, 1, 0.1, 1], "initial": 0.9, "key": "--vbv-init9"},
+          {"type": "number", "label": "Maximum CRF", "option": "--crf-max", "key": "--crf-max10"},
+          {"type": "number", "label": "Minimum QP", "option": "--qpmin", "key": "--qpmin11"},
+          {"type": "number", "label": "Maximum QP", "option": "--qpmax", "initial": 69, "key": "--qpmax12"},
+          {"type": "number", "label": "Fade Compensate", "option": "--fade-compensate", "range": [-1, 10, 0.05, 2], "key": "--fade-compensate13"}
+        ]
+      },
+      {
+        "name": "Rate Control 2",
+        "options": [
+          {"type": "number", "label": "QP Step", "option": "--qpstep", "initial": 4, "key": "--qpstep0"},
+          {"type": "number", "label": "Rate Tolerance", "option": "--ratetol", "range": [0, 10, 0.1, 1], "initial": 1, "key": "--ratetol1"},
+          {"type": "number", "label": "Chroma QP Offset", "option": "--chroma-qp-offset", "key": "--chroma-qp-offset2"},
+          {"type": "number", "label": "T. Blur Complexity", "option": "--cplxblur", "range": [0, 10, 0.1, 1], "initial": 20, "key": "--cplxblur3"},
+          {"type": "number", "label": "Temp. Blur Quants", "option": "--qblur", "range": [0, 10, 0.1, 1], "initial": 0.5, "key": "--qblur4"},
+          {"type": "switch", "label": "MB Tree", "option": "", "off": "--no-mbtree", "key": "mbtree"},
+          {"type": "switch", "label": "Set all 4x4 quant matrices", "option": "--cqm4", "key": "--cqm46"},
+          {"type": "switch", "label": "Set all 8x8 quant matrices", "option": "--cqm8", "key": "--cqm87"}
+        ]
+      },
+      {
+        "name": "Rate Control 3",
+        "options": [
+          {"type": "text", "label": "QP File", "option": "--qpfile", "key": "--qpfile0"},
+          {"type": "text", "label": "CQM File", "option": "--cqmfile", "key": "--cqmfile1"},
+          {"type": "text", "label": "cqm4i", "option": "--cqm4i", "key": "--cqm4i2"},
+          {"type": "text", "label": "cqm4p", "option": "--cqm4p", "key": "--cqm4p3"},
+          {"type": "text", "label": "cqm8i", "option": "--cqm8i", "key": "--cqm8i4"},
+          {"type": "text", "label": "cqm8p", "option": "--cqm8p", "key": "--cqm8p5"},
+          {"type": "text", "label": "cqm4iy", "option": "--cqm4iy", "key": "--cqm4iy6"},
+          {"type": "text", "label": "cqm4ic", "option": "--cqm4ic", "key": "--cqm4ic7"},
+          {"type": "text", "label": "cqm4py", "option": "--cqm4py", "key": "--cqm4py8"},
+          {"type": "text", "label": "cqm4pc", "option": "--cqm4pc", "key": "--cqm4pc9"}
+        ]
+      },
+      {
+        "name": "Motion Search",
+        "options": [
+          {"type": "choice", "label": "Subpel Refinement", "option": "--subme", "choices": ["0: Fullpel only (not recommended)", "1: SAD mode decision, one qpel iteration", "2: SATD mode decision", "3: Progressively more qpel", "4: Progressively more qpel", "5: Progressively more qpel", "6: RD mode decision for I/P-frames", "7: RD mode decision for all frames", "8: RD refinement for I/P-frames", "9: RD refinement for all frames", "10: QP-RD - requires trellis=2, aq-mode>0", "11: Full RD disable all early terminations"], "isNumbered": true, "key": "subme"},
+          {"type": "choice", "label": "Motion Search Method", "option": "--me", "choices": ["Diamond Search, Radius 1 (fast)", "Hexagonal Search, Radius 2", "Uneven Multi-Hexagon Search", "Exhaustive Search", "Hadamard Exhaustive Search (slow)"], "values": ["dia", "hex", "umh", "esa", "tesa"], "key": "me_"},
+          {"type": "choice", "label": "Weight P Prediction", "option": "--weightp", "choices": ["Disabled", "Weighted refs", "Weighted refs + Duplicates"], "isNumbered": true, "key": "weightp"},
+          {"type": "choice", "label": "Direct MV Prediction", "option": "--direct", "choices": ["None", "Spatial", "Temporal", "Auto"], "key": "direct"},
+          {"type": "number", "label": "ME Range", "option": "--merange", "key": "merange"},
+          {"type": "switch", "label": "Weighted prediction for B-frames", "option": "", "off": "--no-weightb", "key": "weightb"},
+          {"type": "switch", "label": "Use chroma in motion estimation", "option": "", "off": "--no-chroma-me", "initial": true, "key": "--no-chroma-me6"}
+        ]
+      },
+      {
+        "name": "Slice Decision",
+        "options": [
+          {"type": "choice", "label": "B-Adapt", "option": "--b-adapt", "choices": ["Disabled", "Fast", "Optimal"], "isNumbered": true, "key": "badapt"},
+          {"type": "choice", "label": "B-Pyramid", "option": "--b-pyramid", "choices": ["None", "Strict", "Normal"], "initial": 2, "key": "--b-pyramid1"},
+          {"type": "number", "label": "B-Frames", "option": "--bframes", "range": [0, 16], "key": "bframes"},
+          {"type": "number", "label": "B-Bias", "option": "--b-bias", "key": "--b-bias3"},
+          {"type": "number", "label": "Lookahead", "option": "--rc-lookahead", "key": "rclookahead"},
+          {"type": "number", "label": "Ref Frames", "option": "--ref", "key": "ref"},
+          {"type": "number", "label": "Scenecut", "option": "--scenecut", "key": "scenecut"},
+          {"type": "number", "label": "Max GOP Size", "option": "--keyint", "initial": 250, "key": "--keyint7"},
+          {"type": "number", "label": "Min GOP Size", "option": "--min-keyint", "key": "--min-keyint8"},
+          {"type": "number", "label": "Slices", "option": "--slices", "key": "--slices9"},
+          {"type": "number", "label": "Slices Max", "option": "--slices-max", "key": "--slices-max10"},
+          {"type": "number", "label": "Slice Max Size", "option": "--slice-max-size", "key": "--slice-max-size11"},
+          {"type": "number", "label": "Slice Max MBS", "option": "--slice-max-mbs", "key": "--slice-max-mbs12"},
+          {"type": "number", "label": "Slice Min MBS", "option": "--slice-min-mbs", "key": "--slice-min-mbs13"}
+        ]
+      },
+      {
+        "name": "Slice Decision 2",
+        "options": [
+          {"type": "switch", "label": "DCT Decimate", "option": "", "off": "--no-dct-decimate", "key": "dctdecimate"},
+          {"type": "switch", "label": "Periodic Intra Refresh instead of IDR frames", "option": "--intra-refresh", "key": "--intra-refresh1"},
+          {"type": "switch", "label": "Open GOP", "option": "--open-gop", "key": "--open-gop2"}
+        ]
+      },
+      {
+        "name": "Statistic",
+        "options": [
+          {"type": "text", "label": "Log File", "option": "--log-file", "key": "--log-file0"},
+          {"type": "choice", "label": "Log File Level", "option": "--log-file-level", "choices": ["None", "Error", "Warning", "Info", "Debug"], "values": ["-1", "0", "1", "2", "3"], "initial": 3, "key": "--log-file-level1"},
+          {"type": "choice", "label": "Log Level", "option": "--log-level", "choices": ["None", "Error", "Warning", "Info", "Debug"], "values": ["-1", "0", "1", "2", "3"], "initial": 3, "key": "--log-level2"},
+          {"type": "switch", "label": "SSIM", "option": "--ssim", "key": "--ssim3"},
+          {"type": "switch", "label": "PSNR", "option": "--psnr", "key": "--psnr4"}
+        ]
+      },
+      {
+        "name": "VUI",
+        "options": [
+          {"type": "text", "label": "Sample AR", "option": "--sar", "initial": "auto", "key": "--sar0"},
+          {"type": "text", "label": "Crop Rectangle", "option": "--crop-rect", "key": "--crop-rect1"},
+          {"type": "choice", "label": "Videoformat", "option": "--videoformat", "choices": ["Undefined", "Component", "PAL", "NTSC", "SECAM", "MAC"], "key": "--videoformat2"},
+          {"type": "choice", "label": "Colorprim", "option": "--colorprim", "choices": ["Undefined", "BT 2020", "BT 470 BG", "BT 470 M", "BT 709", "Film", "SMPTE 170 M", "SMPTE 240 M", "SMPTE 428", "SMPTE 431", "SMPTE 432"], "key": "--colorprim3"},
+          {"type": "choice", "label": "Colormatrix", "option": "--colormatrix", "choices": ["Undefined", "BT 2020 C", "BT 2020 NC", "BT 470 BG", "BT 709", "FCC", "GBR", "SMPTE 170 M", "SMPTE 2085", "SMPTE 240 M", "YCgCo", "Chroma Derived C", "ICtCp"], "key": "--colormatrix4"},
+          {"type": "choice", "label": "Transfer", "option": "--transfer", "choices": ["Undefined", "BT 1361 E", "BT 2020-10", "BT 2020-12", "BT 470 BG", "BT 470 M", "BT 709", "IEC 61966-2-1", "IEC 61966-2-4", "Linear", "Log 100", "Log 316", "SMPTE 170 M", "SMPTE 2084", "SMPTE 240 M", "SMPTE 428"], "key": "--transfer5"},
+          {"type": "choice", "label": "Alternative Transfer", "option": "--alternative-transfer", "choices": ["Undefined", "BT 1361 E", "BT 2020-10", "BT 2020-12", "BT 470 BG", "BT 470 M", "BT 709", "IEC 61966-2-1", "IEC 61966-2-4", "Linear", "Log 100", "Log 316", "SMPTE 170 M", "SMPTE 2084", "SMPTE 240 M", "SMPTE 428"], "key": "--alternative-transfer6"},
+          {"type": "choice", "label": "Overscan", "option": "--overscan", "choices": ["Undefined", "Show", "Crop"], "key": "--overscan7"},
+          {"type": "choice", "label": "Range", "option": "--range", "choices": ["Auto", "TV", "PC"], "key": "--range8"},
+          {"type": "choice", "label": "Signal HRD Info", "option": "--nal-hrd", "choices": ["None", "VBR", "CBR"], "key": "--nal-hrd9"},
+          {"type": "number", "label": "Chromaloc", "option": "--chromaloc", "range": [0, 5], "key": "--chromaloc10"},
+          {"type": "switch", "label": "Force hard-CBR and generate filler", "option": "--filler", "key": "--filler11"},
+          {"type": "switch", "label": "Force pic_struct in Picture Timing SEI", "option": "--pic-struct", "key": "--pic-struct12"}
+        ]
+      },
+      {
+        "name": "Input/Output",
+        "options": [
+          {"type": "text", "label": "OpenCl clbin", "option": "--opencl-clbin", "key": "--opencl-clbin0"},
+          {"type": "choice", "label": "Input Range", "option": "--input-range", "choices": ["Automatic", "TV", "PC"], "key": "--input-range12"},
+          {"type": "choice", "label": "Output Csp", "option": "--output-csp", "choices": ["Automatic", "I420", "I422", "I444", "RGB"], "key": "--output-csp13"}
+        ]
+      },
+      {
+        "name": "Input/Output 2",
+        "options": [
+          {"type": "choice", "label": "AVC Intra Class", "option": "--avcintra-class", "choices": ["None", "50", "100", "200"], "key": "--avcintra-class1"},
+          {"type": "choice", "label": "AVC Intra Flavor", "option": "--avcintra-flavor", "choices": ["Panasonic", "Sony"], "key": "--avcintra-flavor2"},
+          {"type": "number", "label": "Threads", "option": "--threads", "key": "--threads3"},
+          {"type": "number", "label": "Lookahead Threads", "option": "--lookahead-threads", "key": "--lookahead-threads4"},
+          {"type": "number", "label": "Sync Lookahead", "option": "--sync-lookahead", "key": "--sync-lookahead7"},
+          {"type": "number", "label": "ASM", "option": "--asm", "key": "--asm8"},
+          {"type": "number", "label": "OpenCl Device", "option": "--opencl-device", "key": "--opencl-device9"},
+          {"type": "number", "label": "SPS/PPS ID", "option": "--sps-id", "key": "--sps-id10"}
+        ]
+      },
+      {
+        "name": "Input/Output 3",
+        "options": [
+          {"type": "switch", "label": "Fake Interlaced", "option": "--fake-interlaced", "key": "--fake-interlaced0"},
+          {"type": "switch", "label": "Stitchable", "option": "--stitchable", "key": "--stitchable1"},
+          {"type": "switch", "label": "Low-latency but lower-efficiency threading", "option": "--sliced-threads", "key": "--sliced-threads2"},
+          {"type": "switch", "label": "Non Deterministic", "option": "--non-deterministic", "key": "--non-deterministic4"},
+          {"type": "switch", "label": "Ensure reproducibility across different CPUs", "option": "--cpu-independent", "key": "--cpu-independent5"},
+          {"type": "switch", "label": "Disable all CPU optimizations", "option": "--no-asm", "key": "--no-asm6"},
+          {"type": "switch", "label": "Use of OpenCL", "option": "--opencl", "key": "--opencl7"},
+          {"type": "switch", "label": "Compatibility hacks for Blu-ray support", "option": "--bluray-compat", "key": "--bluray-compat9"},
+          {"type": "switch", "label": "Use access unit delimiters", "option": "--aud", "key": "--aud10"},
+          {"type": "switch", "label": "Quiet Mode", "option": "--quiet", "key": "--quiet11"},
+          {"type": "switch", "label": "Print stats for each frame", "option": "--verbose", "key": "--verbose12"},
+          {"type": "switch", "label": "Eliminate initial delay with container DTS hack", "option": "--dts-compress", "key": "--dts-compress13"}
+        ]
+      },
+      {
+        "name": "Misc",
+        "options": [
+          {"type": "text", "label": "Video Filter", "option": "--video-filter", "key": "--video-filter0"},
+          {"type": "choice", "label": "Interlaced", "option": "--tff", "choices": ["Unset ", "Top Field First", "Bottom Field First"], "values": ["", "--tff", "--bff"], "key": "--tff1"},
+          {"type": "choice", "label": "Frame Packing", "option": "--frame-packing", "choices": ["Checkerboard", "Column Alternation", "Row Alternation", "Side By Side", "Top Bottom", "Frame Alternation", "Mono", "Tile Format"], "isNumbered": true, "key": "--frame-packing2"},
+          {"type": "switch", "label": "Deblocking", "option": "--deblock", "off": "--no-deblock", "key": "deblock"},
+          {"type": "number", "label": "Strength", "option": "", "range": [-6, 6], "key": "deblocka"},
+          {"type": "number", "label": "Threshold", "option": "", "range": [-6, 6], "key": "deblockb"},
+          {"type": "switch", "label": "Slow Firstpass", "option": "--slow-firstpass", "key": "slowfirstpass"},
+          {"type": "switch", "label": "Constrained Intra Prediction", "option": "--constrained-intra", "key": "--constrained-intra7"},
+          {"type": "switch", "label": "Cabac", "option": "", "off": "--no-cabac", "key": "cabac"}
+        ]
+      },
+      {
+        "name": "Custom",
+        "options": [
+          {"type": "text", "label": "Custom", "option": "", "key": "custom"}
+        ]
+      }
+    ],
+    "base": {"deblock": true, "deblocka": 0, "deblockb": 0, "bframes": 3, "aqmode": 1, "badapt": 1, "cabac": true, "weightp": 2, "mbtree": true, "me_": 1, "mixedrefs": true, "i4x4": true, "p4x4": false, "b8x8": true, "i8x8": true, "p8x8": true, "_8x8dct": true, "rclookahead": 40, "ref": 3, "scenecut": 40, "subme": 7, "trellis": 1, "weightb": true, "direct": 1, "merange": 16, "fastpskip": true, "psy": true, "psyrd": 1, "psytrellis": 0, "aqstrength": 1, "aqbiasstrength": 1, "dctdecimate": true, "deadzoneinter": 21, "deadzoneintra": 11, "ipratio": 1.4, "pbratio": 1.3, "qcomp": 0.6, "forcecfr": false, "slowfirstpass": false},
+    "presets": {
+      "0": {"i4x4": false, "p4x4": false, "b8x8": false, "i8x8": false, "p8x8": false, "deblock": false, "_8x8dct": false, "bframes": 0, "aqmode": 0, "badapt": 0, "cabac": false, "weightp": 0, "mbtree": false, "me_": 0, "mixedrefs": false, "rclookahead": 0, "ref": 1, "scenecut": 0, "subme": 0, "trellis": 0, "weightb": false},
+      "1": {"p4x4": false, "b8x8": false, "p8x8": false, "weightp": 1, "mbtree": false, "me_": 0, "mixedrefs": false, "rclookahead": 0, "ref": 1, "subme": 1, "trellis": 0},
+      "2": {"weightp": 1, "mixedrefs": false, "rclookahead": 10, "ref": 1, "subme": 2, "trellis": 0},
+      "3": {"weightp": 1, "mixedrefs": false, "rclookahead": 20, "ref": 2, "subme": 4},
+      "4": {"weightp": 1, "rclookahead": 30, "ref": 2, "subme": 6},
+      "5": {},
+      "6": {"rclookahead": 50, "ref": 5, "subme": 8, "trellis": 2, "direct": 3},
+      "7": {"badapt": 2, "me_": 2, "rclookahead": 60, "ref": 8, "subme": 9, "trellis": 2, "direct": 3},
+      "8": {"bframes": 8, "badapt": 2, "me_": 2, "rclookahead": 60, "ref": 16, "subme": 10, "trellis": 2, "direct": 3, "merange": 24},
+      "9": {"bframes": 16, "badapt": 2, "me_": 4, "rclookahead": 60, "ref": 16, "subme": 11, "trellis": 2, "direct": 3, "merange": 24, "fastpskip": false, "slowfirstpass": true}
+    },
+    "tunes": {
+      "1": {"deblocka": -1, "deblockb": -1, "psytrellis": 0.15},
+      "2": {"deblocka": 1, "deblockb": 1, "psyrd": 0.4, "aqstrength": 0.6, "bframes": 5},
+      "3": {"deblocka": -2, "deblockb": -2, "psytrellis": 0.25, "aqstrength": 0.5, "dctdecimate": false, "deadzoneinter": 6, "deadzoneintra": 6, "ipratio": 1.1, "pbratio": 1.1, "qcomp": 0.8},
+      "4": {"deblocka": -3, "deblockb": -3, "psyrd": 2, "psytrellis": 0.7, "aqstrength": 1.2},
+      "5": {"aqmode": 0, "psy": false},
+      "6": {"aqmode": 2, "psy": false},
+      "7": {"deblock": false, "cabac": false, "weightp": 0, "weightb": false},
+      "8": {"bframes": 0, "mbtree": false, "rclookahead": 0, "forcecfr": true},
+      "9": {"aqstrength": 1.3, "deblock": false, "deblocka": -1, "deblockb": -1, "psytrellis": 0.2}
+    }
+  }
+}
