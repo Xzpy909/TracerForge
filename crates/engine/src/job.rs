@@ -446,8 +446,10 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         is_default: true,
         ..Track::new(coded.codec_id, Look::Video(look))
     };
-    control.say("");
-    control.say("Tracks");
+    if !job.tracks.is_empty() {
+        control.say("");
+        control.say("Tracks");
+    }
     let mut tracks: Vec<(Track, Samples)> = vec![(video, coded.samples)];
     for (track, converted) in job.tracks.iter().zip(sounds) {
         let stream = &source.streams()[track.index];
@@ -883,6 +885,8 @@ fn encode(
         control.say("");
         let mut encoder = quiet(program);
         encoder.args(&options).current_dir(&workshop.0);
+        // Asks av1enc for colors and the line with the bar, which the window can show.
+        encoder.env("AV1_TRACER_TERMINAL", "1");
         encoder
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

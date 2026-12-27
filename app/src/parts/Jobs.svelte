@@ -2,6 +2,7 @@
   import { jobPicture, jobText } from '../lib/api.ts';
   import { app, isOver, progress, secondsLeft } from '../lib/app.svelte.ts';
   import { clock, duration, fileSize } from '../lib/format.ts';
+  import { plain, styled } from '../lib/terminal.ts';
   import JobCard from './JobCard.svelte';
   import Picture from './Picture.svelte';
 
@@ -69,7 +70,7 @@
   });
 
   async function copy() {
-    await navigator.clipboard.writeText([...lines, live].join('\n').trimEnd());
+    await navigator.clipboard.writeText([...lines, live].map(plain).join('\n').trimEnd());
     hasCopied = true;
     setTimeout(() => (hasCopied = false), 1500);
   }
@@ -128,7 +129,7 @@
       </div>
       <!-- The reversed column keeps the end in view while lines are added. -->
       <div class="output">
-        <pre class="mono selectable">{lines.join('\n')}{live && `\n${live}`}</pre>
+        <pre class="mono selectable">{#each live ? [...lines, live] : lines as line, i (i)}<div>{#each styled(line) as part, j (j)}<span class={part.style}>{part.text}</span>{:else}<br />{/each}</div>{/each}</pre>
       </div>
     </main>
   {/if}
@@ -284,5 +285,30 @@
     line-height: 19px;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+  }
+
+  .strong {
+    color: #f4f4f5;
+    font-weight: 600;
+  }
+
+  .weak {
+    color: #85858c;
+  }
+
+  .name {
+    color: #8cc8d2;
+  }
+
+  .good {
+    color: #93cf9f;
+  }
+
+  .warning {
+    color: var(--warm);
+  }
+
+  .bad {
+    color: #ff8f8f;
   }
 </style>
