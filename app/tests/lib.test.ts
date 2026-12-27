@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findOption, passes, withValue, words } from '../src/lib/encoders.ts';
+import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 
@@ -44,6 +44,19 @@ test('writes command lines', () => {
   assert.equal(two.length, 2);
   assert.deepEqual(two[1].slice(0, 6), ['--pass', '2', '--stats', 'passes.log', '--bitrate', '5000']);
   assert.deepEqual(two[1].slice(-2), ['--opts', 'a b']);
+});
+
+test('counts zones without the frames that are cut', () => {
+  const zones = [
+    { first: 0, last: 99, quality: 60 },
+    { first: 150, last: 349, share: 150 },
+    { first: 400, last: 450, quality: 160 },
+  ];
+  assert.deepEqual(zoneOptions(zones, []), ['--zones', '0,99,q=60/150,349,b=1.5/400,450,q=160']);
+  // Frames 50 to 199 become 0 to 149, and 300 to 399 follow them.
+  const keep: [number, number][] = [[50, 199], [300, 399]];
+  assert.deepEqual(zoneOptions(zones, keep), ['--zones', '0,49,q=60/100,199,b=1.5']);
+  assert.deepEqual(zoneOptions([], keep), []);
 });
 
 test('forgets values that change nothing', () => {

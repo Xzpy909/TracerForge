@@ -7,7 +7,7 @@ import {
   newContainer,
   newTrack,
 } from './container.ts';
-import { type Values, passes } from './encoders.ts';
+import { type Values, type Zone, passes, zoneOptions } from './encoders.ts';
 import {
   type Category,
   type Crop,
@@ -21,11 +21,8 @@ import type { FilterChoice, Template } from './presets.ts';
 
 /** Some frames in a row. Those of cuts stay in the video, zones have their own
     quality. */
-export interface Part {
+export interface Part extends Zone {
   id: number;
-  first: number;
-  last: number;
-  quality?: number;
 }
 
 export type Lane = 'cuts' | 'zones';
@@ -108,6 +105,12 @@ export class Project {
     return kept || this.file.video.frames;
   });
 
+  /** The options for each time that the encoder runs. */
+  passes = $derived.by(() => {
+    const zones = this.encoder === 'av1' ? zoneOptions(this.zones, this.#parts.keep) : [];
+    return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
+  });
+
   isUsing(category: Category): boolean {
     return this.filters.some((filter) => filter.isOn && kindOf(filter).category === category);
   }
@@ -181,7 +184,7 @@ export class Project {
       script: this.script,
       keep: this.#parts.keep,
       encoder: this.encoder,
-      passes: passes(this.encoder, this.values),
+      passes: this.passes,
       ...containerJob(file, $state.snapshot(this.container), $state.snapshot(this.tracks)),
     };
   }

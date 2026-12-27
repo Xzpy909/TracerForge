@@ -12,9 +12,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
 - Filters: tone mapping (placebo), antialiasing, CAS, SMDegrain,
   TemporalDegrain2, and resizing with Lanczos, Spline36 and Bicubic.
 - Copies sound and subtitles, or converts sound to Opus or FLAC.
+- Zones on the timeline give parts of an AV1 video a better or worse quality.
 - Runs jobs one after the other and shows what the encoder says.
-
-Quality zones are drawn on the timeline, but av1-tracer does not use them yet.
 
 ## Windows
 

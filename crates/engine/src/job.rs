@@ -1077,9 +1077,16 @@ fn av1_settings(options: &[String], bits: u32) -> String {
         ("grain", value("--grain", usual.film_grain.to_string())),
         ("key-distance", usual.key_distance.to_string()),
     ];
-    settings
+    let mut settings: Vec<(&str, String)> = settings.into();
+    let zones = value("--zones", String::new());
+    if !zones.is_empty() {
+        settings.push(("zones", zones));
+    }
+    let settings = settings.iter();
+    let settings: Vec<_> = settings
         .map(|(name, value)| format!("{name}={value}"))
-        .join(" / ")
+        .collect();
+    settings.join(" / ")
 }
 
 /// Passes on what the encoder says. A carriage return starts a line anew.
@@ -1206,6 +1213,8 @@ mod tests {
             av1_settings(&options, 10),
             "quantizer=100 / speed=3 / bits=10 / screen=auto / grain=50 / key-distance=240"
         );
+        let options = ["--zones", "0,99,q=60/200,299,b=1.5"].map(str::to_owned);
+        assert!(av1_settings(&options, 10).ends_with(" / zones=0,99,q=60/200,299,b=1.5"));
     }
 
     #[test]

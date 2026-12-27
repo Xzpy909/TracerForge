@@ -45,7 +45,7 @@ def main(encode, home):
             "script": SCRIPT.format(source=str(source), filters="\n".join(FILTERS)),
             "keep": [[12, 35]],
             "encoder": "av1",
-            "passes": [["--quantizer", "120", "--speed", "7"]],
+            "passes": [["--quantizer", "120", "--speed", "7", "--zones", "0,11,q=60/12,23,b=0.5"]],
             "tracks": [{"index": 1, "action": "opus", "kbps": 96}],
             "container": {"isMp4": is_mp4},
         }

@@ -42,7 +42,7 @@ const AV1: Encoder = {
       name: 'Settings',
       options: [
         { key: 'quant', type: 'number', label: 'Quality', option: '--quantizer', range: [1, 255, 1], initial: 100 },
-        { key: 'speed', type: 'number', label: 'Speed', option: '--speed', range: [0, 7, 1], initial: 2 },
+        { key: 'speed', type: 'number', label: 'Speed', option: '--speed', range: [0, 9, 1], initial: 2 },
         { key: 'grain', type: 'number', label: 'Film grain', option: '--grain', range: [0, 100, 1], initial: 0 },
         {
           key: 'depth',
@@ -227,6 +227,32 @@ export function passes(encoder: EncoderId, values: Values): string[][] {
   // Of three passes, the one in the middle reads and writes the statistics.
   const order = mode === 3 ? [1, 2] : [1, 3, 2];
   return order.map((pass) => ['--pass', String(pass), '--stats', 'passes.log', ...rate]);
+}
+
+/** Some frames of the source that look better or worse than the rest. */
+export interface Zone {
+  first: number;
+  last: number;
+  /** A quantizer in place of the usual one. */
+  quality?: number;
+  /** Or how much data they get, in percent of what they would get otherwise. */
+  share?: number;
+}
+
+/** The option for zones. The encoder only sees the frames that are kept, so it
+    counts without the others. */
+export function zoneOptions(zones: Zone[], keep: [number, number][]): string[] {
+  const list = zones.flatMap(({ first, last, quality, share }) => {
+    let [start, count] = [0, 0];
+    for (const [from, to] of keep.length ? keep : [[0, Infinity]]) {
+      start += Math.max(0, Math.min(to + 1, first) - from);
+      count += Math.max(0, Math.min(to, last) - Math.max(from, first) + 1);
+    }
+    if (!count) return [];
+    const value = share === undefined ? `q=${quality}` : `b=${share / 100}`;
+    return [`${start},${start + count - 1},${value}`];
+  });
+  return list.length ? ['--zones', list.join('/')] : [];
 }
 
 /** Whether the encoder needs a bitrate that is missing. */
