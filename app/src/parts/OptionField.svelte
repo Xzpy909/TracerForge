@@ -1,0 +1,47 @@
+<script lang="ts">
+  /* The control for one setting of an encoder. */
+  import { type Option, valueOf, withValue } from '../lib/encoders.ts';
+  import type { Project } from '../lib/project.svelte.ts';
+  import NumberField from './NumberField.svelte';
+
+  let {
+    project,
+    option,
+    hasSlider = false,
+  }: { project: Project; option: Option; hasSlider?: boolean } = $props();
+
+  const value = $derived(valueOf(project.encoder, project.values, option));
+
+  function set(value: number | string | boolean) {
+    project.values = withValue(project.encoder, project.values, option, value);
+  }
+</script>
+
+{#if option.type === 'choice'}
+  <select
+    aria-label={option.label}
+    {value}
+    onchange={(event) => set(Number(event.currentTarget.value))}
+  >
+    {#each option.choices ?? [] as name, number (number)}
+      <option value={number}>{name.trim()}</option>
+    {/each}
+  </select>
+{:else if option.type === 'number'}
+  <NumberField label={option.label} value={Number(value)} range={option.range} {hasSlider} onchange={set} />
+{:else if option.type === 'switch'}
+  <input
+    type="checkbox"
+    aria-label={option.label}
+    checked={Boolean(value)}
+    onchange={(event) => set(event.currentTarget.checked)}
+  />
+{:else}
+  <input
+    class="mono"
+    type="text"
+    aria-label={option.label}
+    {value}
+    onchange={(event) => set(event.currentTarget.value.trim())}
+  />
+{/if}

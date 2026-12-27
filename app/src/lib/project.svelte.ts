@@ -1,0 +1,188 @@
+/* A file with all that is to be done with it. */
+import type { Bars, EncoderId, FileInfo, Job } from './api.ts';
+import {
+  type Container,
+  type Track,
+  containerJob,
+  newContainer,
+  newTrack,
+} from './container.ts';
+import { type Values, passes } from './encoders.ts';
+import {
+  type Category,
+  type Crop,
+  type Filter,
+  type ScriptParts,
+  finalSize,
+  kindOf,
+  script,
+} from './filters.ts';
+import type { FilterChoice, Template } from './presets.ts';
+
+/** Some frames in a row. Those of cuts stay in the video, zones have their own
+    quality. */
+export interface Part {
+  id: number;
+  first: number;
+  last: number;
+  quality?: number;
+}
+
+export type Lane = 'cuts' | 'zones';
+
+let lastId = 0;
+export const newId = () => ++lastId;
+
+export const toFilters = (choices: FilterChoice[]): Filter[] =>
+  choices.map((choice) => ({ ...choice, values: { ...choice.values }, id: newId() }));
+
+export const toChoices = (filters: Filter[]): FilterChoice[] =>
+  filters.map(({ name, isOn, values }) => ({ name, isOn, values: { ...values } }));
+
+export class Project {
+  readonly id = newId();
+  readonly file: FileInfo;
+  thumbnail = $state('');
+  frame = $state(0);
+  crop = $state<Crop>({ isOn: false, left: 0, top: 0, right: 0, bottom: 0 });
+  /** The black bars, once they are known. */
+  bars = $state.raw<Bars | null>(null);
+  filters = $state<Filter[]>([]);
+  encoder = $state<EncoderId>('av1');
+  values = $state.raw<Values>({});
+  /** The profile that the values came from. */
+  profile = $state<number | null>(null);
+  cuts = $state<Part[]>([]);
+  zones = $state<Part[]>([]);
+  tracks = $state<Track[]>([]);
+  container = $state<Container>(newContainer());
+  /** The path of the finished file, without its extension. */
+  target = $state('');
+
+  constructor(file: FileInfo, template: Template) {
+    this.file = file;
+    this.tracks = file.tracks.map(newTrack);
+    this.frame = Math.floor(file.video.frames * 0.3);
+    const stem = file.path.replace(/\.[^.\\/]+$/, '');
+    this.target = `${stem} encoded`;
+    this.use(template);
+  }
+
+  use(template: Template) {
+    this.filters = toFilters(template.filters);
+    this.encoder = template.encoder;
+    this.values = { ...template.values };
+    this.profile = null;
+    this.container.isMp4 = template.isMp4;
+  }
+
+  get last() {
+    return this.file.video.frames - 1;
+  }
+
+  get fps() {
+    const [n, d] = this.file.video.fps;
+    return n / d;
+  }
+
+  size = $derived.by(() => finalSize(this.file.video, this.crop, this.filters));
+
+  targetFile = $derived(`${this.target}.${this.container.isMp4 ? 'mp4' : 'mkv'}`);
+
+  get #parts(): ScriptParts {
+    return {
+      path: this.file.path,
+      size: this.file.video,
+      crop: this.crop,
+      filters: this.filters,
+      keep: this.cuts.map(({ first, last }) => [first, last]),
+    };
+  }
+
+  script = $derived(script(this.#parts));
+  previewScript = $derived(script(this.#parts, true));
+
+  /** The number of frames in the finished video. */
+  kept = $derived.by(() => {
+    const kept = this.cuts.reduce((sum, { first, last }) => sum + last - first + 1, 0);
+    return kept || this.file.video.frames;
+  });
+
+  isUsing(category: Category): boolean {
+    return this.filters.some((filter) => filter.isOn && kindOf(filter).category === category);
+  }
+
+  /** Whether the finished video needs an HDR display. */
+  get isHdr() {
+    return this.file.video.isHdr && !this.isUsing('Color');
+  }
+
+  /** Adds a filter. One of its kind that is switched off makes room for it. */
+  add(name: string) {
+    const { category } = kindOf({ name });
+    const filter: Filter = { id: newId(), name, isOn: true, values: {} };
+    const place = this.filters.findIndex(
+      (other) => !other.isOn && kindOf(other).category === category,
+    );
+    if (place < 0) this.filters.push(filter);
+    else this.filters[place] = filter;
+    return filter.id;
+  }
+
+  goto(frame: number) {
+    this.frame = Math.min(this.last, Math.max(0, Math.round(frame)));
+  }
+
+  /** Inside a part, moves its start or end. Outside, makes a new one that goes
+      as far as its neighbor. Returns the part. */
+  mark(lane: Lane, side: 'first' | 'last', quality: number): number | null {
+    const parts = this[lane];
+    const { frame } = this;
+    const here = parts.find((part) => part.first <= frame && frame <= part.last);
+    if (here) {
+      here[side] = frame;
+      return here.id;
+    }
+    const next = parts.find((part) => part.first > frame);
+    const before = parts.findLast((part) => part.last < frame);
+    const part: Part = {
+      id: newId(),
+      first: side === 'first' ? frame : before ? before.last + 1 : 0,
+      last: side === 'last' ? frame : next ? next.first - 1 : this.last,
+    };
+    if (lane === 'zones') part.quality = quality;
+    this[lane] = [...parts, part].sort((a, b) => a.first - b.first);
+    return part.id;
+  }
+
+  /** Moves one end of a part, up to its neighbors. */
+  move(lane: Lane, id: number, side: 'first' | 'last', frame: number) {
+    const parts = this[lane];
+    const place = parts.findIndex((part) => part.id === id);
+    const part = parts[place];
+    if (!part) return;
+    const lowest = side === 'last' ? part.first : (parts[place - 1]?.last ?? -1) + 1;
+    const highest = side === 'first' ? part.last : (parts[place + 1]?.first ?? this.last + 1) - 1;
+    part[side] = Math.min(highest, Math.max(lowest, frame));
+    this.frame = part[side];
+  }
+
+  removePart(id: number) {
+    this.cuts = this.cuts.filter((part) => part.id !== id);
+    this.zones = this.zones.filter((part) => part.id !== id);
+  }
+
+  job(overwrite: boolean): Job {
+    const { file } = this;
+    return {
+      source: file.path,
+      target: this.targetFile,
+      overwrite,
+      script: this.script,
+      keep: this.#parts.keep,
+      encoder: this.encoder,
+      passes: passes(this.encoder, this.values),
+      ...containerJob(file, $state.snapshot(this.container), $state.snapshot(this.tracks)),
+    };
+  }
+}

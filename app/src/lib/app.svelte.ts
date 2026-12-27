@@ -1,0 +1,269 @@
+/* The state of the window. */
+import { open } from '@tauri-apps/plugin-dialog';
+import * as api from './api.ts';
+import type { JobState, Programs } from './api.ts';
+import type { MenuItem } from './menu.ts';
+import {
+  type Entry,
+  type FilterPreset,
+  type Profile,
+  type Template,
+  firstFilterPresets,
+  firstProfiles,
+  firstTemplates,
+} from './presets.ts';
+import { Previewer } from './preview.svelte.ts';
+import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
+
+export type EntryList = 'profiles' | 'filterPresets' | 'templates';
+export type Dialog =
+  | { name: 'options'; onlyChanged: boolean }
+  | { name: 'container' }
+  | { name: 'script' }
+  | { name: 'programs' }
+  | { name: 'entries'; list: EntryList };
+
+/** What only the window knows about a job. */
+interface JobSource {
+  frames: number;
+  fps: number;
+}
+
+class App {
+  page = $state<'edit' | 'jobs'>('edit');
+  projects = $state<Project[]>([]);
+  current = $state.raw<Project | null>(null);
+  dialog = $state.raw<Dialog | null>(null);
+  menu = $state.raw<{ items: () => MenuItem[]; x: number; y: number } | null>(null);
+  /** A file that is being read, and how much of it is done. */
+  opening = $state<{ name: string; done: number } | null>(null);
+  message = $state('');
+
+  view = $state<'source' | 'filtered' | 'split'>('filtered');
+  isFit = $state(true);
+  /** Where the line between the pictures is, from 0 to 1. */
+  split = $state(0.5);
+  isCropping = $state(false);
+  isPlaying = $state(false);
+  lane = $state<Lane>('cuts');
+  selected = $state<number | null>(null);
+  /** The filter whose settings are open. */
+  editing = $state<number | null>(null);
+  previewer = new Previewer();
+
+  profiles = $state<Profile[]>(firstProfiles());
+  filterPresets = $state<FilterPreset[]>(firstFilterPresets());
+  templates = $state<Template[]>(firstTemplates());
+  template = $state(0);
+  programs = $state<Programs | null>(null);
+  ownPrograms = $state<Partial<Programs>>({});
+  #isLoaded = false;
+
+  jobs = $state<JobState[]>([]);
+  isRunning = $state(false);
+  shownJob = $state<number | null>(null);
+  jobSources = new Map<number, JobSource>();
+
+  job = $derived(
+    this.jobs.find((job) => job.id === this.shownJob) ??
+      this.jobs.find((job) => !isOver(job)) ??
+      this.jobs.at(-1) ??
+      null,
+  );
+  activeJob = $derived(this.jobs.find((job) => !isOver(job) && job.phase !== 'waiting') ?? null);
+
+  async start() {
+    const saved = (await api.loadSettings()) as Partial<
+      Pick<App, EntryList | 'ownPrograms' | 'template'>
+    > | null;
+    if (saved?.profiles) this.profiles = saved.profiles;
+    if (saved?.filterPresets) this.filterPresets = saved.filterPresets;
+    if (saved?.templates) this.templates = saved.templates;
+    if (saved?.template !== undefined) this.template = saved.template;
+    await this.choosePrograms(saved?.ownPrograms ?? {});
+    this.#isLoaded = true;
+    await this.openFiles(await api.firstFiles());
+  }
+
+  /** What to write to the disk when it changes. */
+  get settings() {
+    const { profiles, filterPresets, templates, template, ownPrograms } = this;
+    return $state.snapshot({ profiles, filterPresets, templates, template, ownPrograms });
+  }
+
+  async save(settings: unknown) {
+    if (!this.#isLoaded) return;
+    try {
+      await api.saveSettings(settings);
+    } catch (error) {
+      this.message = `The settings were not saved: ${error}`;
+    }
+  }
+
+  async choosePrograms(own: Partial<Programs>) {
+    this.ownPrograms = own;
+    await api.setPrograms(own);
+    [this.programs] = await api.programs();
+    this.previewer.forget();
+  }
+
+  async browse() {
+    const paths = await open({
+      multiple: true,
+      filters: [
+        { name: 'Videos', extensions: ['mkv', 'mp4', 'm4v', 'mov', 'webm'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (paths) await this.openFiles(paths);
+  }
+
+  async openFiles(paths: string[]) {
+    const template = this.templates.find(({ id }) => id === this.template) ?? this.templates[0];
+    for (const path of paths) {
+      const known = this.projects.find((project) => project.file.path === path);
+      if (known) {
+        this.select(known);
+        continue;
+      }
+      this.opening = { name: path.split(/[\\/]/).pop() ?? path, done: 0 };
+      try {
+        const file = await api.openFile(path);
+        const project = new Project(file, template ?? firstTemplates()[0]);
+        this.projects.push(project);
+        this.select(project);
+        this.message = '';
+        void this.#findBars(project);
+      } catch (error) {
+        this.message = `${this.opening.name}: ${error}`;
+      }
+      this.opening = null;
+    }
+  }
+
+  async #findBars(project: Project) {
+    const { path } = project.file;
+    const source = JSON.stringify(path);
+    const script = `import vapoursynth as vs\nvs.core.tracer.Source(${source}).set_output()\n`;
+    try {
+      project.bars = await api.findBars(script);
+    } catch {
+      // The preview shows what is wrong.
+    }
+  }
+
+  select(project: Project) {
+    this.current = project;
+    this.page = 'edit';
+    this.isCropping = false;
+    this.isPlaying = false;
+    this.selected = null;
+  }
+
+  close(project: Project) {
+    const place = this.projects.indexOf(project);
+    this.projects.splice(place, 1);
+    if (this.current !== project) return;
+    const next = this.projects[Math.min(place, this.projects.length - 1)];
+    if (next) this.select(next);
+    else this.current = null;
+  }
+
+  /* Profiles, filter presets and templates */
+
+  pickProfile(profile: Profile) {
+    if (!this.current) return;
+    this.current.encoder = profile.encoder;
+    this.current.values = { ...profile.values };
+    this.current.profile = profile.id;
+  }
+
+  pickFilters(preset: FilterPreset) {
+    if (this.current) this.current.filters = toFilters(preset.filters);
+  }
+
+  pickTemplate(template: Template) {
+    this.template = template.id;
+    this.current?.use(template);
+  }
+
+  /** Puts what is set now at the end of a list. */
+  keep(list: EntryList) {
+    const project = this.current;
+    if (!project) return;
+    const { encoder } = project;
+    const values = { ...project.values };
+    const filters = toChoices(project.filters);
+    const id = Date.now() + newId();
+    if (list === 'profiles') {
+      const group = encoder === 'av1' ? 'AV1' : encoder;
+      this.profiles.push({ id, group, name: 'New profile', encoder, values });
+      project.profile = id;
+    } else if (list === 'filterPresets') {
+      this.filterPresets.push({ id, group: '', name: 'New preset', filters });
+    } else {
+      const { isMp4 } = project.container;
+      this.templates.push({ id, group: '', name: 'New template', encoder, values, filters, isMp4 });
+      this.template = id;
+    }
+    this.dialog = { name: 'entries', list };
+  }
+
+  entries(list: EntryList): Entry[] {
+    return this[list];
+  }
+
+  /* Jobs */
+
+  async addJob(overwrite: boolean, isStarted: boolean) {
+    const project = this.current;
+    if (!project) return;
+    const id = await api.queueAdd(project.job(overwrite));
+    this.jobSources.set(id, { frames: project.file.video.frames, fps: project.fps });
+    if (isStarted) {
+      await api.queueRun(true);
+      this.shownJob = null;
+      this.page = 'jobs';
+    }
+    await this.refresh();
+  }
+
+  async runJobs(isRunning: boolean) {
+    await api.queueRun(isRunning);
+    await this.refresh();
+  }
+
+  async removeJob(id: number) {
+    await api.queueRemove(id);
+    await this.refresh();
+  }
+
+  async refresh() {
+    const state = await api.queueState();
+    this.jobs = state.jobs;
+    this.isRunning = state.isRunning;
+  }
+
+  showMenu(event: MouseEvent, items: () => MenuItem[]) {
+    const { left, bottom } = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    this.menu = { items, x: left, y: bottom + 4 };
+  }
+}
+
+export function isOver(job: JobState): boolean {
+  return ['done', 'failed', 'cancelled'].includes(job.phase);
+}
+
+/** The part of a job that is done, with all passes. */
+export function progress(job: JobState): number {
+  if (job.phase === 'done' || job.phase === 'writing') return 1;
+  if (!job.passes) return 0;
+  return (job.pass - 1 + job.done) / job.passes;
+}
+
+/** How many seconds a job still takes. */
+export function secondsLeft(job: JobState): number {
+  return ((1 - progress(job)) * job.passes * job.allFrames) / job.speed;
+}
+
+export const app = new App();

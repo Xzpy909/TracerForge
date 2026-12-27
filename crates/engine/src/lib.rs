@@ -1,5 +1,6 @@
 //! Everything TracerForge does, without a window.
 
+pub mod bars;
 pub mod coded;
 pub mod file;
 pub mod job;

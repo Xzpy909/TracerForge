@@ -1,0 +1,161 @@
+/* The settings of the finished file. */
+import type { FileInfo, Job, TrackInfo } from './api.ts';
+
+export type Action = 'Copy' | 'Opus' | 'FLAC' | 'Remove';
+
+/** What happens to a track of the source. */
+export interface Track {
+  action: Action;
+  kbps: number;
+  name: string;
+  language: string;
+  isDefault: boolean;
+  isForced: boolean;
+  /** In milliseconds. */
+  delay: number;
+}
+
+export interface Container {
+  isMp4: boolean;
+  title: string;
+  videoName: string;
+  videoLanguage: string;
+  chapters: 'source' | 'file' | 'none';
+  chapterFile: string;
+  tags: [string, string][];
+  /** The attachments of the source to leave out, by their place. */
+  dropped: number[];
+  /** Paths of files to attach. */
+  added: string[];
+}
+
+const LANGUAGES: [string, string][] = [
+  ['und', 'Undetermined'],
+  ['ara', 'Arabic'],
+  ['bul', 'Bulgarian'],
+  ['zho', 'Chinese'],
+  ['hrv', 'Croatian'],
+  ['ces', 'Czech'],
+  ['dan', 'Danish'],
+  ['nld', 'Dutch'],
+  ['eng', 'English'],
+  ['fin', 'Finnish'],
+  ['fra', 'French'],
+  ['deu', 'German'],
+  ['ell', 'Greek'],
+  ['heb', 'Hebrew'],
+  ['hin', 'Hindi'],
+  ['hun', 'Hungarian'],
+  ['ind', 'Indonesian'],
+  ['ita', 'Italian'],
+  ['jpn', 'Japanese'],
+  ['kor', 'Korean'],
+  ['nor', 'Norwegian'],
+  ['pol', 'Polish'],
+  ['por', 'Portuguese'],
+  ['ron', 'Romanian'],
+  ['rus', 'Russian'],
+  ['slk', 'Slovak'],
+  ['spa', 'Spanish'],
+  ['swe', 'Swedish'],
+  ['tha', 'Thai'],
+  ['tur', 'Turkish'],
+  ['ukr', 'Ukrainian'],
+  ['vie', 'Vietnamese'],
+];
+
+/** Codes and names, with one that is not on the list added. */
+export function languages(code: string): [string, string][] {
+  const list = LANGUAGES.map(([code, name]): [string, string] => [code, `${name} [${code}]`]);
+  return list.some(([known]) => known === code) ? list : [[code, code], ...list];
+}
+
+/** What can be done with a track. */
+export function actions(track: TrackInfo): Action[] {
+  return [
+    ...(track.canCopy ? (['Copy'] as const) : []),
+    ...(track.canConvert ? (['Opus', 'FLAC'] as const) : []),
+    'Remove',
+  ];
+}
+
+export function newTrack(info: TrackInfo): Track {
+  const possible = actions(info);
+  // Sound without loss takes much room.
+  const isLarge = info.kind === 'audio' && /FLAC|PCM/.test(info.codec);
+  return {
+    action: isLarge && possible.includes('Opus') ? 'Opus' : possible[0],
+    kbps: 128,
+    name: info.name ?? '',
+    language: info.language ?? 'und',
+    isDefault: info.isDefault,
+    isForced: info.isForced,
+    delay: 0,
+  };
+}
+
+export function newContainer(isMp4 = false): Container {
+  return {
+    isMp4,
+    title: '',
+    videoName: '',
+    videoLanguage: 'und',
+    chapters: 'source',
+    chapterFile: '',
+    tags: [],
+    dropped: [],
+    added: [],
+  };
+}
+
+/** How many settings differ from the source. */
+export function countChanges(file: FileInfo, container: Container, tracks: Track[]): number {
+  const plain = newContainer(container.isMp4);
+  const keys = ['title', 'videoName', 'videoLanguage', 'chapters'] as const;
+  const general = keys.filter((key) => container[key] !== plain[key]).length;
+  const lists = container.isMp4 ? 0 : container.dropped.length + container.added.length;
+  const details = ['name', 'language', 'isDefault', 'isForced', 'delay'] as const;
+  const perTrack = tracks.map((track, place) => {
+    if (track.action === 'Remove') return 0;
+    const original = newTrack(file.tracks[place]);
+    return details.filter((key) => track[key] !== original[key]).length;
+  });
+  return general + container.tags.length + lists + perTrack.reduce((sum, count) => sum + count, 0);
+}
+
+export function containerJob(
+  file: FileInfo,
+  container: Container,
+  tracks: Track[],
+): Pick<Job, 'tracks' | 'container'> {
+  const language = (code: string) => (code === 'und' ? null : code);
+  const used = tracks.flatMap((track, place) => {
+    if (track.action === 'Remove') return [];
+    return [
+      {
+        index: file.tracks[place].index,
+        action: track.action.toLowerCase() as 'copy' | 'opus' | 'flac',
+        kbps: track.kbps,
+        name: track.name || null,
+        language: language(track.language),
+        isDefault: track.isDefault,
+        isForced: track.isForced,
+        delay: track.delay || 0,
+      },
+    ];
+  });
+  return {
+    tracks: used,
+    container: {
+      isMp4: container.isMp4,
+      title: container.title || null,
+      videoName: container.videoName || null,
+      videoLanguage: language(container.videoLanguage),
+      chapters:
+        container.chapters === 'file' ? { file: container.chapterFile } : container.chapters,
+      tags: container.tags,
+      keptAttachments: file.attachments.map((_, i) => i).filter((i) => !container.dropped.includes(i)),
+      addedAttachments: container.added,
+    },
+  };
+}

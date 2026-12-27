@@ -85,6 +85,8 @@ pub enum Action {
 pub struct ContainerJob {
     pub is_mp4: bool,
     pub title: Option<String>,
+    pub video_name: Option<String>,
+    pub video_language: Option<String>,
     pub chapters: Chapters,
     pub tags: Vec<(String, String)>,
     /// Which attachments of the source to keep, by their place.
@@ -439,6 +441,8 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     let look = facts.look(coded.bits, is_constant);
     let video = Track {
         config: Some(coded.config),
+        name: job.container.video_name.clone(),
+        language: job.container.video_language.clone(),
         is_default: true,
         ..Track::new(coded.codec_id, Look::Video(look))
     };

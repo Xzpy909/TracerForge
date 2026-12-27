@@ -1,0 +1,23 @@
+[package]
+name = "tracerforge"
+version.workspace = true
+edition.workspace = true
+description = "Filter and encode videos with VapourSynth and the tracers"
+
+[[bin]]
+name = "TracerForge"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tracerforge-engine.workspace = true
+
+[features]
+# Uses the built pages instead of a server that builds them on the fly.
+custom-protocol = ["tauri/custom-protocol"]

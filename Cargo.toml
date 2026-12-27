@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "app/src-tauri"]
+default-members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,6 +21,7 @@ vpx-tracer = { git = "https://github.com/Xzpy909/vpx-tracer", rev = "1c6eaba38db
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tracerforge-engine = { path = "crates/engine" }
 tracerforge-media = { path = "crates/media" }
 
 # The tracers are far too slow without optimization.
