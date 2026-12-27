@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use tracerforge_media::{AudioFormat, Color, Mastering};
+use tracerforge_media::{AudioFormat, Color, Mastering, Tag};
 
 /// A track of the finished file.
 #[derive(Debug, Clone)]
@@ -22,6 +22,8 @@ pub struct Track {
     pub delay: i64,
     /// How much to decode after a jump before the sound is right.
     pub pre_roll: i64,
+    /// Facts about this track alone. Only MKV files have them.
+    pub tags: Vec<Tag>,
 }
 
 impl Track {
@@ -36,6 +38,7 @@ impl Track {
             is_forced: false,
             delay: 0,
             pre_roll: 0,
+            tags: Vec::new(),
         }
     }
 }
