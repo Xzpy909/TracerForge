@@ -1,0 +1,18 @@
+[package]
+name = "tracerforge-engine"
+description = "Everything TracerForge does, without a window"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+av1-tracer.workspace = true
+flac-tracer.workspace = true
+mp4-tracer.workspace = true
+opus-tracer.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracerforge-media.workspace = true
+
+[dev-dependencies]
+mkv-tracer.workspace = true

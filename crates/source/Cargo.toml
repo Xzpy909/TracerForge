@@ -1,0 +1,13 @@
+[package]
+name = "tracerforge-source"
+description = "Opens videos in VapourSynth with the tracers"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tracerforge-media.workspace = true
+vapoursynth4-rs = { version = "0.6", default-features = false, features = ["vs-42"] }
