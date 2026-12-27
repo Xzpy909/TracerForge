@@ -230,8 +230,12 @@ fn store_of(path: &Path, stream: usize) -> Option<PathBuf> {
     Some(env::temp_dir().join("tracerforge").join(name))
 }
 
-/// How many pictures to remember. Filters ask for those around the current one.
+/// How many pictures to remember at least. Filters ask for those around the
+/// current one.
 const REMEMBERED: usize = 12;
+
+/// How many samples to remember, if the pictures are small.
+const REMEMBERED_SAMPLES: usize = 150_000_000;
 
 /// How far to read on instead of jumping.
 const NEAR: usize = 8;
@@ -248,6 +252,9 @@ pub struct Seeker {
     keys: Vec<Entry>,
     /// The latest ones, with their numbers.
     pictures: VecDeque<(usize, Arc<Picture>)>,
+    /// The first ones of the video, by their numbers. Many filters look at them
+    /// to learn about the rest.
+    first: HashMap<usize, Arc<Picture>>,
     /// The place of the last packet that went to the decoder.
     position: Option<usize>,
     /// The number of the last picture that came out since the last jump.
@@ -275,6 +282,7 @@ impl Seeker {
             numbers,
             keys,
             pictures: VecDeque::new(),
+            first: HashMap::new(),
             position: None,
             last: None,
             is_at_end: false,
@@ -303,6 +311,9 @@ impl Seeker {
         if let Some((_, picture)) = found {
             return Ok(picture.clone());
         }
+        if let Some(picture) = self.first.get(&number) {
+            return Ok(picture.clone());
+        }
         let entry = self.index.entries().get(number).copied();
         let entry = entry.ok_or_else(|| {
             Trouble::new(TroubleKind::Missing, "there is no picture with this number")
@@ -321,7 +332,12 @@ impl Seeker {
                     let picture = Arc::new(picture);
                     self.last = Some(this);
                     self.pictures.push_back((this, picture.clone()));
-                    if self.pictures.len() > REMEMBERED {
+                    if this < NEAR {
+                        self.first.insert(this, picture.clone());
+                    }
+                    let samples: usize = picture.planes.iter().map(|p| p.width * p.height).sum();
+                    let most = (REMEMBERED_SAMPLES / samples.max(1)).clamp(REMEMBERED, 48);
+                    if self.pictures.len() > most {
                         self.pictures.pop_front();
                     }
                     if this >= number {
@@ -363,7 +379,6 @@ impl Seeker {
         let failed = |error: SourceError| Trouble::new(TroubleKind::Damaged, error);
         self.source.seek(time).map_err(failed)?;
         self.decoder.reset();
-        self.pictures.clear();
         self.last = None;
         self.position = Some(0);
         self.is_at_end = false;

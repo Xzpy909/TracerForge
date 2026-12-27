@@ -9,13 +9,21 @@
     valueOf,
   } from '../lib/encoders.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
+  import { hasSameValues } from '../lib/presets.ts';
   import type { Project } from '../lib/project.svelte.ts';
   import Icon from './Icon.svelte';
   import OptionField from './OptionField.svelte';
 
   let { project }: { project: Project } = $props();
 
-  const profile = $derived(app.profiles.find(({ id }) => id === project.profile));
+  /** The one that was chosen, or else one with the same values. */
+  const profile = $derived(
+    app.profiles.find(({ id }) => id === project.profile) ??
+      app.profiles.find(
+        ({ encoder, values }) =>
+          encoder === project.encoder && hasSameValues(values, project.values),
+      ),
+  );
   const options = $derived(
     mainOptions(project.encoder).filter((option) =>
       isVisible(project.encoder, project.values, option),
@@ -37,12 +45,12 @@
 
   const items = (): MenuItem[] => [
     ...grouped(
-      app.profiles.map((profile) => ({
-        path: profile.group ? [profile.group] : [],
+      app.profiles.map((other) => ({
+        path: other.group ? [other.group] : [],
         item: {
-          text: profile.name,
-          isTicked: profile.id === project.profile,
-          run: () => app.pickProfile(profile),
+          text: other.name,
+          isTicked: other === profile,
+          run: () => app.pickProfile(other),
         },
       })),
     ),

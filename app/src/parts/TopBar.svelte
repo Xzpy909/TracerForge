@@ -40,7 +40,7 @@
     if (!project) return '';
     const { width, height, fps, isConstant, codec, duration, isHdr } = project.file.video;
     const rate = `${frameRate(fps)} fps${isConstant ? '' : ' (varies)'}`;
-    return [`${width}×${height}`, rate, codec, ...(isHdr ? ['HDR'] : []), clock(duration)].join(' · ');
+    return [`${width}×${height}`, rate, codec, ...(isHdr ? ['HDR'] : []), clock(Math.round(duration))].join(' · ');
   });
 </script>
 

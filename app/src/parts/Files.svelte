@@ -26,7 +26,7 @@
   </div>
   <div class="title jobs">
     Jobs <b class="grow">{app.jobs.length}</b>
-    {#if app.jobs.length}
+    {#if app.hasWork}
       <button class="link" onclick={() => app.runJobs(!app.isRunning)}>
         {app.isRunning ? 'Pause' : 'Start'}
       </button>

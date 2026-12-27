@@ -785,6 +785,9 @@ impl Facts {
 /// Ends a process if nobody waits for it.
 struct Running(Child);
 
+/// How often to look whether a job was cancelled.
+const GLANCE: Duration = Duration::from_millis(100);
+
 impl Running {
     fn wait(&mut self) -> Result<ExitStatus, String> {
         self.0.wait().map_err(text)
@@ -824,6 +827,8 @@ fn encode(
     };
     let mut facts = None;
     let mut clock = Clock::new();
+    let mut elapsed = Duration::ZERO;
+    let mut all_fed = 0;
     for (number, options) in job.passes.iter().enumerate() {
         control.check()?;
         let mut worker = tools.worker()?;
@@ -887,7 +892,7 @@ fn encode(
             .map_err(|error| format!("{name} did not start: {error}"))?;
         let mut encoder = Running(encoder);
         let stderr = encoder.0.stderr.take().expect("it was asked for");
-        let mut stdin = encoder.0.stdin.take().expect("it was asked for");
+        let stdin = encoder.0.stdin.take().expect("it was asked for");
 
         control.update(|status| {
             status.phase = Phase::Encoding;
@@ -898,9 +903,11 @@ fn encode(
             status.passes = job.passes.len();
             status.frame_rate = f64::from(found.fps.0) / f64::from(found.fps.1.max(1));
         });
-        let fed = thread::scope(|scope| {
+        let (result, fed) = thread::scope(|scope| {
             scope.spawn(|| listen(stderr, control));
-            let mut feed = || -> Result<bool, String> {
+            let feed = || -> Result<bool, String> {
+                // Closed at the end, so that the encoder finishes.
+                let mut stdin = stdin;
                 if stdin.write_all(head.as_bytes()).is_err() {
                     return Ok(false);
                 }
@@ -936,7 +943,6 @@ fn encode(
                             status.frames = count;
                             status.done = count as f64 / found.frames.max(1) as f64;
                             status.speed = speed;
-                            status.seconds = clock.seconds();
                             status.bytes = size;
                             status.source_frame = source_frame(keep, count - 1);
                             status.picture += 1;
@@ -945,14 +951,30 @@ fn encode(
                 }
                 Ok(true)
             };
-            let fed = feed();
-            if fed.is_err() {
-                let _ = encoder.0.kill();
-            }
-            drop(stdin);
-            fed
-        });
-        let result = encoder.wait()?;
+            let feeder = scope.spawn(feed);
+            // Reading and writing can take long, so look after both from here.
+            let mut glance = Instant::now();
+            let result = loop {
+                if control.is_cancelled() || is_stopped.load(Ordering::Relaxed) {
+                    let _ = encoder.0.kill();
+                    let _ = worker.0.kill();
+                }
+                if let Some(result) = encoder.0.try_wait().map_err(text)? {
+                    break result;
+                }
+                thread::sleep(GLANCE);
+                if !control.is_paused.load(Ordering::Relaxed) {
+                    elapsed += glance.elapsed();
+                }
+                glance = Instant::now();
+                control.update(|status| status.seconds = elapsed.as_secs_f64());
+            };
+            let fed = feeder
+                .join()
+                .unwrap_or_else(|_| Err("The program has a fault.".into()));
+            Ok::<_, String>((result, fed))
+        })?;
+        control.check()?;
         let is_complete = fed?;
         if is_complete && !worker.wait()?.success() {
             return Err(errors.join().unwrap_or_default());
@@ -963,12 +985,12 @@ fn encode(
                 .map_or_else(String::new, |code| format!(" with code {code}"));
             return Err(format!("{name} stopped{code}. The output says why."));
         }
+        all_fed += found.frames;
         let size = fs::metadata(workshop.path(output)).map_or(0, |facts| facts.len());
         control.update(|status| {
             status.frames = found.frames;
             status.done = 1.0;
-            status.seconds = clock.seconds();
-            status.speed = clock.frames as f64 / status.seconds.max(0.001);
+            status.speed = all_fed as f64 / elapsed.as_secs_f64().max(0.001);
             status.bytes = size;
         });
         facts = Some(found);

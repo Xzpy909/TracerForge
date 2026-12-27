@@ -72,6 +72,8 @@ class App {
   );
   activeJob = $derived(this.jobs.find((job) => !isOver(job) && job.phase !== 'waiting') ?? null);
 
+  hasWork = $derived(this.jobs.some((job) => !isOver(job)));
+
   async start() {
     const saved = (await api.loadSettings()) as Partial<
       Pick<App, EntryList | 'ownPrograms' | 'template'>

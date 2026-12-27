@@ -11,7 +11,7 @@
     sizeAfter,
   } from '../lib/filters.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
-  import type { FilterPreset } from '../lib/presets.ts';
+  import { type FilterPreset, hasSameFilters } from '../lib/presets.ts';
   import { type Project, toChoices } from '../lib/project.svelte.ts';
   import Icon from './Icon.svelte';
   import NumberField from './NumberField.svelte';
@@ -19,7 +19,7 @@
   let { project }: { project: Project } = $props();
 
   const isSame = (preset: FilterPreset) =>
-    JSON.stringify(preset.filters) === JSON.stringify(toChoices(project.filters));
+    hasSameFilters(preset.filters, toChoices(project.filters));
   const preset = $derived(app.filterPresets.find(isSame));
 
   /** The size after each filter. */

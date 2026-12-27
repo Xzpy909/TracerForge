@@ -50,7 +50,7 @@
   // The jobs go on by themselves, so ask how they are.
   $effect(() => {
     const timer = setInterval(() => {
-      if (app.jobs.some((job) => !isOver(job))) void app.refresh();
+      if (app.hasWork) void app.refresh();
     }, 500);
     return () => clearInterval(timer);
   });
@@ -76,7 +76,7 @@
     const { activeJob: job, jobs } = app;
     const parts: string[] = [];
     if (app.page === 'jobs') {
-      parts.push(`${jobs.length} jobs`, `${jobs.filter(isOver).length} finished`);
+      parts.push(`${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}`, `${jobs.filter(isOver).length} finished`);
     } else if (project) {
       const { width, height } = project.size;
       parts.push(`Output ${width}×${height}`, `${frameRate(project.file.video.fps)} fps`);

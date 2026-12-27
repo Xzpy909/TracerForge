@@ -32,6 +32,16 @@ export interface Template extends Entry {
   isMp4: boolean;
 }
 
+const sorted = (values: object) => JSON.stringify(Object.entries(values).sort());
+
+export const hasSameValues = (a: object, b: object) => sorted(a) === sorted(b);
+
+export function hasSameFilters(a: FilterChoice[], b: FilterChoice[]): boolean {
+  const isSame = (one: FilterChoice, other: FilterChoice) =>
+    one.name === other.name && one.isOn === other.isOn && hasSameValues(one.values, other.values);
+  return a.length === b.length && a.every((filter, place) => isSame(filter, b[place]));
+}
+
 const use = (name: string, isOn = true, values = {}): FilterChoice => ({ name, isOn, values });
 
 const START = [use('SMDegrain', false), use('Lanczos', false)];

@@ -124,7 +124,7 @@ async fn preview_frame(app: AppHandle, output: u32, number: usize) -> Result<Res
 #[tauri::command]
 async fn find_bars(app: AppHandle, script: String) -> Result<Option<Bars>, String> {
     away(app, move |app| {
-        const COUNT: usize = 9;
+        const COUNT: usize = 6;
         let text = |failure: Failure| failure.text().to_owned();
         let mut preview = Preview::start(&app.tools()).map_err(text)?;
         let outputs = preview.open(&script).map_err(text)?;

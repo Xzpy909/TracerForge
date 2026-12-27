@@ -21,12 +21,13 @@
     const shown = id;
     let isShown = true;
     let timer: ReturnType<typeof setTimeout>;
-    lines = [];
+    let known: string[] = [];
+    lines = known;
     live = '';
     const fetchLines = async () => {
-      const [added, last] = await jobText(shown, lines.length);
+      const [added, last] = await jobText(shown, known.length);
       if (!isShown) return;
-      if (added.length) lines = [...lines, ...added];
+      if (added.length) lines = known = [...known, ...added];
       live = last;
       timer = setTimeout(fetchLines, 300);
     };
@@ -52,7 +53,7 @@
     const { frames, allFrames, speed, frameRate, bytes, seconds, phase } = job;
     const isKnown = frames > 0;
     const length = frames / frameRate;
-    const rate = isKnown && phase !== 'done' ? `${Math.round((bytes * 8) / length / 1000)} kb/s` : '–';
+    const rate = isKnown ? `${Math.round((bytes * 8) / length / 1000)} kb/s` : '–';
     const guess = (bytes / frames) * allFrames;
     const size = phase === 'encoding' && isKnown ? `${fileSize(bytes)} of about ${fileSize(guess)}` : fileSize(bytes);
     const left = isOver(job) ? '–' : phase !== 'encoding' ? '–' : app.isRunning ? duration(secondsLeft(job)) : 'Paused';
@@ -60,7 +61,7 @@
       ['Frames', allFrames ? `${frames} / ${allFrames}` : '–'],
       ...(job.passes > 1 ? [['Pass', `${job.pass} of ${job.passes}`] as [string, string]] : []),
       ['Speed', speed ? `${speed.toFixed(1)} fps (${(speed / frameRate).toFixed(2)}×)` : '–'],
-      ['Video bitrate', rate],
+      ['Bitrate', rate],
       [phase === 'done' ? 'File' : 'Size', bytes ? size : '–'],
       ['Elapsed', clock(seconds)],
       ['Left', left],
@@ -78,7 +79,7 @@
   <aside>
     <header>
       <b class="grow">Jobs</b>
-      {#if app.jobs.length}
+      {#if app.hasWork}
         <button onclick={() => app.runJobs(!app.isRunning)}>
           {app.isRunning ? 'Pause' : 'Start'}
         </button>

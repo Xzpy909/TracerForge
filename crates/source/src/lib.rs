@@ -3,12 +3,13 @@
 
 use std::error::Error;
 use std::ffi::{CStr, CString, c_void};
-use std::path::Path;
-use std::ptr;
-use std::sync::{Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
+use std::{fs, ptr};
 
 use tracerforge_media::{
-    Color, Index, Mastering, Picture, Plane, Samples, Seeker, Source, StreamKind,
+    Color, Index, Mastering, Picture, Plane, Samples, Seeker, Source, Stream, StreamKind,
 };
 use vapoursynth4_rs::core::CoreRef;
 use vapoursynth4_rs::ffi::{VSActivationReason, VSVideoFormat};
@@ -18,15 +19,35 @@ use vapoursynth4_rs::node::{Dependencies, Filter, FilterMode};
 use vapoursynth4_rs::{ColorFamily, SampleType, VideoInfo, declare_plugin, key};
 
 struct Video {
-    /// Decoding is only possible for one picture after another.
-    seeker: Mutex<Seeker>,
+    shared: Arc<Shared>,
     format: VSVideoFormat,
     width: i32,
     height: i32,
     color: Color,
     pixel_aspect: (i64, i64),
+}
+
+/// An open video. It outlives its script, so that the next one that uses it need
+/// not decode the same pictures again.
+struct Shared {
+    file: FileState,
+    /// Decoding is only possible for one picture after another.
+    seeker: Mutex<Seeker>,
+    stream: Stream,
     mastering: Option<Mastering>,
 }
+
+/// Which video it is. A file that has changed is another one.
+#[derive(PartialEq)]
+struct FileState {
+    path: PathBuf,
+    track: Option<i64>,
+    size: u64,
+    changed: Option<SystemTime>,
+}
+
+/// The video that was opened last.
+static LAST: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 
 fn c_string(text: impl ToString) -> CString {
     CString::new(text.to_string().replace('\0', " ")).expect("there are no zeros left")
@@ -70,7 +91,11 @@ impl Filter for Video {
         _: FrameContext,
         core: CoreRef,
     ) -> Result<Option<VideoFrame>, CString> {
-        let mut seeker = self.seeker.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seeker = self
+            .shared
+            .seeker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let number = usize::try_from(n).unwrap_or(0);
         let picture = seeker.picture(number);
         let picture = picture.map_err(|trouble| c_string(format!("Source: {}", trouble.what)))?;
@@ -139,7 +164,7 @@ impl Video {
             set(key!(c"_ChromaLocation"), Value::Int(chroma_location))?;
         }
         set(key!(c"_AbsoluteTime"), Value::Float(time as f64 / 1e9))?;
-        let Some(mastering) = &self.mastering else {
+        let Some(mastering) = &self.shared.mastering else {
             return Ok(());
         };
         for (x, y) in mastering.primaries.into_iter().flatten() {
@@ -165,11 +190,20 @@ impl Video {
     }
 }
 
-fn open(
-    path: &Path,
-    track: Option<i64>,
-    core: &CoreRef,
-) -> Result<(Video, VideoInfo), Box<dyn Error>> {
+fn share(path: &Path, track: Option<i64>) -> Result<Arc<Shared>, Box<dyn Error>> {
+    let facts = fs::metadata(path)?;
+    let file = FileState {
+        path: path.to_owned(),
+        track,
+        size: facts.len(),
+        changed: facts.modified().ok(),
+    };
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    // Two users at different places would keep each other jumping back and
+    // forth, so take it only if nobody else has it.
+    if let Some(shared) = last.take_if(|last| last.file == file && Arc::strong_count(last) == 1) {
+        return Ok(last.insert(shared).clone());
+    }
     let mut source = Source::open(path)?;
     let mut videos = source.streams().iter().filter(|stream| {
         let is_wanted = track.is_none_or(|track| stream.index as i64 == track);
@@ -184,10 +218,27 @@ fn open(
     if index.is_empty() {
         return Err("the video has no pictures".into());
     }
-    let length = i32::try_from(index.len())?;
-    let (fps_num, fps_den) = index.frame_rate();
-    let mut seeker = Seeker::new(source, stream.index, index).map_err(|trouble| trouble.what)?;
+    let seeker = Seeker::new(source, stream.index, index).map_err(|trouble| trouble.what)?;
+    let shared = Arc::new(Shared {
+        file,
+        seeker: Mutex::new(seeker),
+        stream,
+        mastering,
+    });
+    Ok(last.insert(shared).clone())
+}
+
+fn open(
+    path: &Path,
+    track: Option<i64>,
+    core: &CoreRef,
+) -> Result<(Video, VideoInfo), Box<dyn Error>> {
+    let shared = share(path, track)?;
+    let mut seeker = shared.seeker.lock().unwrap_or_else(PoisonError::into_inner);
+    let length = i32::try_from(seeker.index().len())?;
+    let (fps_num, fps_den) = seeker.index().frame_rate();
     let first = seeker.picture(0).map_err(|trouble| trouble.what)?;
+    drop(seeker);
     if first.depth.0 != first.depth.1 && first.planes.len() > 1 {
         return Err("brightness and color have different bit depths".into());
     }
@@ -206,7 +257,7 @@ fn open(
     );
     let format = format.ok_or("VapourSynth does not know the format of the pictures")?;
     let (width, height) = (first.width as i32, first.height as i32);
-    let video = stream.video.as_ref();
+    let video = shared.stream.video.as_ref();
     let color = video.map_or(Color::UNKNOWN, |video| video.color);
     let aspect = video.map_or(1.0, |video| video.pixel_aspect);
     let info = VideoInfo {
@@ -218,13 +269,12 @@ fn open(
         num_frames: length,
     };
     let video = Video {
-        seeker: Mutex::new(seeker),
         format,
         width,
         height,
         color,
         pixel_aspect: shortened((aspect * 1000.0).round() as i64, 1000),
-        mastering,
+        shared,
     };
     Ok((video, info))
 }

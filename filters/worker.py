@@ -9,6 +9,7 @@ A request is a line of JSON, and so is the start of each answer. `size` tells
 how many bytes of a picture follow.
 """
 
+import gc
 import json
 import os
 import sys
@@ -43,7 +44,6 @@ def explain(error):
 
 def run(script):
     """Runs a script and returns its outputs."""
-    vs.clear_outputs()
     exec(compile(script, "script", "exec"), {"__name__": "__vapoursynth__"})
     outputs = {number: output.clip for number, output in vs.get_outputs().items()}
     if 0 not in outputs:
@@ -87,11 +87,16 @@ def colors(clip):
     return {key: plain(props[name]) for key, name in names.items() if name in props}
 
 
-def for_screen(clip):
-    """Converts a clip to what screens show."""
+def within(clip, number):
+    return min(max(number, 0), clip.num_frames - 1)
+
+
+def for_screen(clip, number):
+    """Converts a clip to what screens show. Looks at the frame of the number,
+    since any other one would have to be made first."""
     if clip.format.color_family == vs.RGB:
         return clip.resize.Bicubic(format=vs.RGB24)
-    props = clip.get_frame(0).props
+    props = clip.get_frame(within(clip, number)).props
     fallback = {}
     if clip.format.color_family == vs.YUV and props.get("_Matrix", 2) in (2, 3):
         is_large = clip.width >= 1280 or clip.height > 576
@@ -104,6 +109,13 @@ def picture(frame):
     return b"".join(bytes(frame[plane]) for plane in range(3))
 
 
+def show(clip, number):
+    """The size and the data of a frame."""
+    with clip.get_frame(within(clip, number)) as frame:
+        data = picture(frame)
+    return {"width": clip.width, "height": clip.height, "size": len(data)}, data
+
+
 def preview():
     screens = {}
     clips = {}
@@ -113,18 +125,19 @@ def preview():
         data = b""
         try:
             if request["do"] == "open":
+                # Without its last user, the source keeps its decoded pictures.
                 screens.clear()
+                clips = {}
+                vs.clear_outputs()
+                gc.collect()
                 clips = run(request["script"])
                 answer["outputs"] = {number: describe(clip) for number, clip in clips.items()}
             elif request["do"] == "frame":
                 output = request["output"]
                 if output not in screens:
-                    screens[output] = for_screen(clips[output])
-                clip = screens[output]
-                number = min(max(request["number"], 0), clip.num_frames - 1)
-                with clip.get_frame(number) as frame:
-                    data = picture(frame)
-                answer.update(width=clip.width, height=clip.height, size=len(data))
+                    screens[output] = for_screen(clips[output], request["number"])
+                size, data = show(screens[output], request["number"])
+                answer.update(size)
             else:
                 raise ValueError(f"unknown request {request['do']}")
         except Exception as error:

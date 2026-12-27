@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte.ts';
   import type { Project } from '../lib/project.svelte.ts';
   import CropBar from './CropBar.svelte';
@@ -15,12 +16,13 @@
   const isSplit = $derived(app.view === 'split' && !app.isCropping);
 
   $effect(() => {
-    previewer.show({
+    const request = {
       path: project.file.path,
       script: project.previewScript,
       frame: project.frame,
       needs: { source: showsSource || isSplit, filtered: !showsSource },
-    });
+    };
+    untrack(() => previewer.show(request));
   });
 
   const isLoaded = $derived(previewer.path === project.file.path);
