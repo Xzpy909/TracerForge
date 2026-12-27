@@ -178,9 +178,14 @@ impl<W: Write + Seek> MkvWriter<W> {
             contents.push((CHAPTERS, (head.len() - start) as u64));
             put_chapters(&mut head, &extras.chapters);
         }
-        if !extras.tags.is_empty() {
+        if !extras.tags.is_empty() || tracks.iter().any(|track| !track.tags.is_empty()) {
             contents.push((TAGS, (head.len() - start) as u64));
-            put_tags(&mut head, &extras.tags);
+            put_master(&mut head, TAGS, |out| {
+                put_tags(out, None, &extras.tags);
+                for (index, track) in tracks.iter().enumerate() {
+                    put_tags(out, Some(index), &track.tags);
+                }
+            });
         }
         if !extras.attachments.is_empty() {
             contents.push((ATTACHMENTS, (head.len() - start) as u64));
@@ -463,18 +468,25 @@ fn put_chapters(out: &mut Vec<u8>, chapters: &[Chapter]) {
     });
 }
 
-fn put_tags(out: &mut Vec<u8>, tags: &[Tag]) {
-    put_master(out, TAGS, |out| {
-        put_master(out, 0x7373, |out| {
-            put_master(out, 0x63c0, |out| put_number(out, 0x68ca, 50));
-            for tag in tags {
-                put_master(out, 0x67c8, |out| {
-                    put_text(out, 0x45a3, &tag.name);
-                    put_text(out, 0x447a, "und");
-                    put_text(out, 0x4487, &tag.value);
-                });
+/// Writes facts about a track, or about the whole file.
+fn put_tags(out: &mut Vec<u8>, track: Option<usize>, tags: &[Tag]) {
+    if tags.is_empty() {
+        return;
+    }
+    put_master(out, 0x7373, |out| {
+        put_master(out, 0x63c0, |out| {
+            put_number(out, 0x68ca, 50);
+            if let Some(index) = track {
+                put_number(out, 0x63c5, uid(1, index));
             }
         });
+        for tag in tags {
+            put_master(out, 0x67c8, |out| {
+                put_text(out, 0x45a3, &tag.name);
+                put_text(out, 0x447a, "und");
+                put_text(out, 0x4487, &tag.value);
+            });
+        }
     });
 }
 
@@ -520,6 +532,10 @@ mod tests {
     #[test]
     fn a_reader_finds_everything() {
         let video = Track {
+            tags: vec![Tag {
+                name: "ENCODER".into(),
+                value: "av1-tracer".into(),
+            }],
             look: Look::Video(VideoLook {
                 width: 1920,
                 height: 800,
@@ -630,6 +646,9 @@ mod tests {
         assert!(tracks[2].is_forced && !tracks[1].is_forced);
         assert_eq!(file.editions()[0].chapters[1].names[0].text, "The anvil");
         assert_eq!(file.tags()[0].entries[0].text.as_deref(), Some("Fantasy"));
+        let tag = &file.tags()[1];
+        assert_eq!(tag.entries[0].text.as_deref(), Some("av1-tracer"));
+        assert_eq!(tag.track_uids, [uid(1, 0)]);
         let attachment = file.attachments()[0].clone();
         assert_eq!(file.read_attachment(&attachment).unwrap(), [7; 1000]);
 

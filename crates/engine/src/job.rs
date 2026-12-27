@@ -439,7 +439,13 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         Encoder::X265 => coded::hevc(&coded, times),
     }?;
     let look = facts.look(coded.bits, is_constant);
+    let tags = match (job.encoder, job.passes.last()) {
+        (Encoder::Av1, Some(options)) => encoder_tags(&tools.av1enc, options, coded.bits),
+        // The others write this into the video.
+        _ => Vec::new(),
+    };
     let video = Track {
+        tags,
         config: Some(coded.config),
         name: job.container.video_name.clone(),
         language: job.container.video_language.clone(),
@@ -1029,6 +1035,53 @@ fn shown_command(name: &str, options: &[String]) -> String {
         .join(" ")
 }
 
+/// What encoded the video, and with which settings. MediaInfo shows these tags
+/// as the writing library and the encoding settings.
+fn encoder_tags(program: &Path, options: &[String], bits: u32) -> Vec<Tag> {
+    let version = quiet(program).arg("--version").output();
+    let version = version.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let version = version.unwrap_or_default();
+    let version = version.trim().strip_prefix("av1enc").unwrap_or_default();
+    let tag = |name: &str, value| Tag {
+        name: name.into(),
+        value,
+    };
+    vec![
+        tag("ENCODER", format!("av1-tracer{version}")),
+        tag("ENCODER_SETTINGS", av1_settings(options, bits)),
+    ]
+}
+
+/// All settings of av1enc, also those that were left as they are.
+fn av1_settings(options: &[String], bits: u32) -> String {
+    let usual = av1_tracer::EncoderSettings::default();
+    let value = |name: &str, usual: String| {
+        // Like av1enc, this takes the last one, with a space or `=` before the value.
+        let found = options.iter().enumerate().rev().find_map(|(at, option)| {
+            match option.strip_prefix(name)?.strip_prefix('=') {
+                Some(value) => Some(value),
+                None if option == name => options.get(at + 1).map(String::as_str),
+                None => None,
+            }
+        });
+        found.map_or(usual, str::to_owned)
+    };
+    let settings = [
+        (
+            "quantizer",
+            value("--quantizer", usual.quantizer.to_string()),
+        ),
+        ("speed", value("--speed", usual.speed.to_string())),
+        ("bits", bits.to_string()),
+        ("screen", value("--screen", "auto".into())),
+        ("grain", value("--grain", usual.film_grain.to_string())),
+        ("key-distance", usual.key_distance.to_string()),
+    ];
+    settings
+        .map(|(name, value)| format!("{name}={value}"))
+        .join(" / ")
+}
+
 /// Passes on what the encoder says. A carriage return starts a line anew.
 fn listen(output: impl Read, control: &Control) {
     let mut line = Vec::new();
@@ -1144,6 +1197,15 @@ mod tests {
             (62_500_000_000, "")
         );
         assert!(read_chapters("nothing").is_err());
+    }
+
+    #[test]
+    fn describes_settings() {
+        let options = ["--speed", "6", "--grain=50", "--speed", "3"].map(str::to_owned);
+        assert_eq!(
+            av1_settings(&options, 10),
+            "quantizer=100 / speed=3 / bits=10 / screen=auto / grain=50 / key-distance=240"
+        );
     }
 
     #[test]
