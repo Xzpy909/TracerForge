@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { findOption, passes, withValue, words } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
+import { plain, styled } from '../src/lib/terminal.ts';
 
 const crop = { isOn: true, left: 0, top: 140, right: 0, bottom: 140 };
 const size = { width: 1920, height: 1080 };
@@ -51,4 +52,14 @@ test('forgets values that change nothing', () => {
   assert.deepEqual(withValue('x265', {}, quant, 18), { quant: 18 });
   assert.deepEqual(withValue('x265', { quant: 18 }, quant, 20), {});
   assert.deepEqual(words('--a b="c d"  e'), ['--a', 'b=c d', 'e']);
+});
+
+test('reads the colors of encoders', () => {
+  const line = '\x1b[1m 42 %\x1b[0m  \x1b[32m███\x1b[0m\x1b[90m░░\x1b[0m  9 fps';
+  assert.deepEqual(
+    styled(line).map((part) => part.style),
+    ['strong', '', 'good', 'weak', ''],
+  );
+  assert.equal(plain(line), ' 42 %  ███░░  9 fps');
+  assert.deepEqual(styled(''), []);
 });
