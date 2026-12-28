@@ -55,6 +55,17 @@ Copyright 2025-2026 Rainbaby
 Project: https://github.com/truehdd/truehdd
 ```
 
+How audio-tracer reads the objects of Dolby Atmos is based on the crate oamd,
+[SpatialAudioBridge](https://github.com/kristofferR/SpatialAudioBridge) and
+[OpenJOC](https://github.com/chyinan/OpenJOC). It was written anew in another form. All
+three have the Apache License 2.0, and oamd has this notice:
+
+```
+oamd
+Copyright 2025-2026 Rainbaby
+Project: https://github.com/truehdd/oamd
+```
+
 ## In the Windows folder
 
 These are separate programs and packages with their own licences. The packages

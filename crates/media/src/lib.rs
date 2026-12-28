@@ -104,7 +104,6 @@ pub enum Codec {
     Aac,
     Opus,
     Flac,
-    Mp3,
     Ass,
     Pcm(PcmFormat),
     /// The older kinds of video.
@@ -127,7 +126,6 @@ impl Codec {
             Codec::Aac => "aac-tracer",
             Codec::Opus => "opus-tracer",
             Codec::Flac => "flac-tracer",
-            Codec::Mp3 => "mp3-tracer",
             Codec::Ass => "ass-tracer",
             Codec::Video(_) => "video-tracer",
             Codec::Sound(_) => "audio-tracer",
@@ -146,6 +144,7 @@ pub enum SoundCodec {
     Dts,
     Mp1,
     Mp2,
+    Mp3,
     TrueHd,
     Vorbis,
     /// The configuration is a `WAVEFORMATEX`.
@@ -299,7 +298,6 @@ pub fn obstacle(stream: &Stream) -> Option<Trouble> {
         return Some(Trouble::new(TroubleKind::Unsupported, why));
     }
     match (stream.kind, stream.codec) {
-        (_, Codec::Mp3) => no_tracer("mp3-tracer reads whole .mp3 files only, not packets"),
         (StreamKind::Video | StreamKind::Audio, Codec::Other | Codec::Ass) => {
             no_tracer("there is no tracer for this codec")
         }

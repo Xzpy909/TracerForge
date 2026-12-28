@@ -317,7 +317,7 @@ fn mkv_stream(index: usize, track: &mkv_tracer::Track) -> Stream {
         id if id.starts_with("A_AAC") => (Codec::Aac, "AAC"),
         "A_OPUS" => (Codec::Opus, "Opus"),
         "A_FLAC" => (Codec::Flac, "FLAC"),
-        "A_MPEG/L3" => (Codec::Mp3, "MP3"),
+        "A_MPEG/L3" => (Codec::Sound(SoundCodec::Mp3), "MP3"),
         "A_PCM/INT/LIT" => (pcm(false, false), "PCM"),
         "A_PCM/INT/BIG" => (pcm(false, true), "PCM"),
         "A_PCM/FLOAT/IEEE" => (pcm(true, false), "PCM"),
@@ -421,7 +421,7 @@ pub(crate) fn sound_of(format: &[u8]) -> (Codec, &'static str) {
         1 => (pcm(false), "PCM"),
         3 => (pcm(true), "PCM"),
         0x50 => (Codec::Sound(SoundCodec::Mp2), "MP2"),
-        0x55 => (Codec::Mp3, "MP3"),
+        0x55 => (Codec::Sound(SoundCodec::Mp3), "MP3"),
         0x160..=0x163 => (Codec::Sound(SoundCodec::Wma), "WMA"),
         0x2000 => (Codec::Sound(SoundCodec::Ac3), "AC-3"),
         0x2001 => (Codec::Sound(SoundCodec::Dts), "DTS"),
@@ -551,7 +551,7 @@ fn mp4_stream(index: usize, track: &mp4_tracer::Track) -> Stream {
         Some(Mp4Codec::Aac) => (Codec::Aac, "AAC"),
         Some(Mp4Codec::Opus) => (Codec::Opus, "Opus"),
         Some(Mp4Codec::Flac) => (Codec::Flac, "FLAC"),
-        Some(Mp4Codec::Mp3) => (Codec::Mp3, "MP3"),
+        Some(Mp4Codec::Mp3) => (Codec::Sound(SoundCodec::Mp3), "MP3"),
         Some(Mp4Codec::Pcm) => match pcm {
             Some(pcm) => {
                 let format = PcmFormat {
