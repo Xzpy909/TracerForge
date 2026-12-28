@@ -19,6 +19,10 @@ r264-tracer = { git = "https://github.com/Xzpy909/r264-tracer", rev = "363e7f31f
 r265-tracer = { git = "https://github.com/Xzpy909/r265-tracer", rev = "1c8e127a4c95f679faacb04462599464fc7b4256" }
 vpx-tracer = { git = "https://github.com/Xzpy909/vpx-tracer", rev = "1c6eaba38dbaedf2656ac7bf3cc5dddc5effc3c8" }
 
+# The parts of dovi_tool and hdr10plus_tool that know the formats.
+dolby_vision = "3.5"
+hdr10plus = { version = "2.1", features = ["json"] }
+
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracerforge-engine = { path = "crates/engine" }

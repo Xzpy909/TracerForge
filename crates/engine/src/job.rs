@@ -16,6 +16,7 @@ use tracerforge_media::{Chapter, Color, Index, Mastering, Source, Tag, obstacle}
 
 use crate::coded;
 use crate::file::main_video;
+use crate::hdr::{self, Dolby, Dynamic, Fitted, HdrJob};
 use crate::mkv::{Extras, File};
 use crate::mux::{self, Container};
 use crate::parts::{self, Parts};
@@ -43,6 +44,8 @@ pub struct Job {
     pub passes: Vec<Vec<String>>,
     pub tracks: Vec<TrackJob>,
     pub container: ContainerJob,
+    #[serde(default)]
+    pub hdr: HdrJob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,6 +356,14 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     }
     let keep: Vec<RangeInclusive<usize>> = job.keep.iter().map(|&(a, b)| a..=b).collect();
     let parts = Parts::new(&keep, &index);
+    let wanted = wanted_hdr(job);
+    let dynamic = match wanted.dolby_vision || wanted.hdr10_plus {
+        true => hdr::read(&mut source, &video, &index, &keep, &wanted, |done| {
+            control.update(|status| status.done = done);
+            !control.is_cancelled()
+        })?,
+        false => None,
+    };
     if let Some(folder) = job
         .target
         .parent()
@@ -398,7 +409,15 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             }))
         });
         let converted: Vec<_> = converted.collect();
-        let encoded = encode(job, tools, control, &workshop, &keep, &is_stopped);
+        let encoded = encode(
+            job,
+            tools,
+            control,
+            &workshop,
+            &keep,
+            dynamic.as_ref(),
+            &is_stopped,
+        );
         let encoded = encoded.map_err(fail).ok();
         let sounds = converted.into_iter().map(|thread| match thread?.join() {
             Ok(sound) => sound,
@@ -412,7 +431,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     if let Some(error) = lock(&trouble).take() {
         return Err(error);
     }
-    let (coded, facts) = encoded.ok_or("The encoder wrote nothing.")?;
+    let (coded, facts, fitted) = encoded.ok_or("The encoder wrote nothing.")?;
     control.check()?;
 
     control.update(|status| {
@@ -433,12 +452,21 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         is_constant = true;
     }
     let length = times.last().map_or(0, |last| last.0 + last.1);
+    let dolby = fitted.dolby.as_ref().map(|&(dolby, _)| dolby);
+    let has_hdr = dolby.is_some() || fitted.hdr10_plus.is_some();
     let coded = match job.encoder {
         Encoder::Av1 => coded::av1(&coded, times),
         Encoder::X264 => coded::h264(&coded, times),
-        Encoder::X265 => coded::hevc(&coded, times),
+        Encoder::X265 => coded::hevc(&coded, times, fitted.hevc_extras()),
     }?;
-    let look = facts.look(coded.bits, is_constant);
+    let mut look = facts.look(coded.bits, is_constant);
+    if job.encoder == Encoder::X265 && coded.bits >= 10 {
+        let config = |dolby: Dolby| dolby.hevc_config(facts.width, facts.height, facts.fps);
+        look.dolby_vision = dolby.map(config);
+    } else if job.encoder == Encoder::X265 && has_hdr {
+        control.say("");
+        control.say("Dolby Vision and HDR10+ are left out, because they need 10 bits.");
+    }
     let tags = match (job.encoder, job.passes.last()) {
         (Encoder::Av1, Some(options)) => encoder_tags(&tools.av1enc, options, coded.bits),
         // The others write this into the video.
@@ -566,7 +594,75 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     control.update(|status| status.bytes = size);
     control.say("");
     control.say(format!("Wrote {}", job.target.display()));
+    if job.encoder == Encoder::Av1 {
+        // av1enc cannot take them yet.
+        for (name, end) in [(RPU_FILE, "rpu.bin"), (HDR10_PLUS_FILE, "hdr10plus.json")] {
+            let made = workshop.path(name);
+            if made.exists() {
+                let place = beside(&job.target, end, job.overwrite);
+                fs::rename(&made, &place).map_err(text)?;
+                control.say(format!("Wrote {}", place.display()));
+            }
+        }
+    }
     Ok(())
+}
+
+/// The files with HDR metadata for the encoder.
+const RPU_FILE: &str = "rpu.bin";
+const HDR10_PLUS_FILE: &str = "hdr10plus.json";
+
+/// Which HDR metadata to carry over. The user may have given x265 a file.
+fn wanted_hdr(job: &Job) -> HdrJob {
+    let has = |name: &str| {
+        let mut options = job.passes.iter().flatten();
+        options.any(|option| option == name || option.starts_with(&format!("{name}=")))
+    };
+    let can_carry = job.encoder != Encoder::X264;
+    HdrJob {
+        dolby_vision: job.hdr.dolby_vision && can_carry && !has("--dolby-vision-rpu"),
+        hdr10_plus: job.hdr.hdr10_plus && can_carry && !has("--dhdr10-info"),
+        ..job.hdr.clone()
+    }
+}
+
+/// Changes the HDR metadata for the new video, and writes the files for the
+/// encoder.
+fn fit_hdr(
+    dynamic: &Dynamic,
+    encoder: Encoder,
+    facts: &Facts,
+    workshop: &Workshop,
+    control: &Control,
+) -> Result<Fitted, String> {
+    let transfer = facts.color().transfer;
+    let fitted = dynamic.fit(facts.width, facts.height, facts.frames, transfer)?;
+    if encoder == Encoder::Av1 {
+        if let Some(file) = fitted.rpu_file() {
+            fs::write(workshop.path(RPU_FILE), file).map_err(text)?;
+        }
+        if let Some(file) = fitted.hdr10_plus_file() {
+            let file = file
+                .map_err(|error| format!("HDR10+: {error}. Switch it off to encode without it."))?;
+            fs::write(workshop.path(HDR10_PLUS_FILE), file).map_err(text)?;
+        }
+    }
+    control.say("HDR metadata");
+    for note in &fitted.notes {
+        control.say(format!("  {note}"));
+    }
+    control.say("");
+    Ok(fitted)
+}
+
+/// A file next to the target, with the same name but for its end.
+fn beside(target: &Path, end: &str, overwrite: bool) -> PathBuf {
+    let place = target.with_extension(end);
+    let mut places = (2..1000).map(|number| target.with_extension(format!("{number}.{end}")));
+    match overwrite || !place.exists() {
+        true => place,
+        false => places.find(|other| !other.exists()).unwrap_or(place),
+    }
 }
 
 /// Where the chapters are after cutting.
@@ -698,6 +794,7 @@ impl Facts {
                 _ => None,
             },
             mastering: self.mastering(),
+            dolby_vision: None,
         }
     }
 
@@ -816,8 +913,9 @@ fn encode(
     control: &Control,
     workshop: &Workshop,
     keep: &[RangeInclusive<usize>],
+    dynamic: Option<&Dynamic>,
     is_stopped: &AtomicBool,
-) -> Result<(PathBuf, Facts), String> {
+) -> Result<(PathBuf, Facts, Fitted), String> {
     let (program, name) = match job.encoder {
         Encoder::Av1 => (&tools.av1enc, "av1enc"),
         Encoder::X264 => (&tools.x264, "x264"),
@@ -834,6 +932,7 @@ fn encode(
         Encoder::X265 => "video.hevc",
     };
     let mut facts = None;
+    let mut fitted = Fitted::default();
     let mut elapsed = Duration::ZERO;
     let mut all_fed = 0;
     for (number, options) in job.passes.iter().enumerate() {
@@ -874,6 +973,9 @@ fn encode(
         let found = read(&workshop.path("facts.json"))?;
         let found: Facts = serde_json::from_slice(&found).map_err(text)?;
 
+        if let Some(dynamic) = dynamic.filter(|_| number == 0) {
+            fitted = fit_hdr(dynamic, job.encoder, &found, workshop, control)?;
+        }
         let mut options = options.clone();
         if job.encoder != Encoder::Av1 {
             options.extend(found.options(job.encoder, &options));
@@ -1011,7 +1113,7 @@ fn encode(
         facts = Some(found);
     }
     let facts = facts.ok_or("There are no options for the encoder.")?;
-    Ok((workshop.path(output), facts))
+    Ok((workshop.path(output), facts, fitted))
 }
 
 /// Which frame of the source becomes a frame of the video.

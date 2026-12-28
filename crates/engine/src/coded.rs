@@ -98,12 +98,14 @@ const SEQUENCE_HEADER: u8 = 1;
 const TEMPORAL_DELIMITER: u8 = 2;
 
 /// A unit of an AV1 stream.
-struct Obu<'a> {
-    kind: u8,
-    whole: &'a [u8],
+pub(crate) struct Obu<'a> {
+    pub kind: u8,
+    pub whole: &'a [u8],
+    /// The same without its header.
+    pub body: &'a [u8],
 }
 
-fn obus(mut data: &[u8]) -> impl Iterator<Item = Obu<'_>> {
+pub(crate) fn obus(mut data: &[u8]) -> impl Iterator<Item = Obu<'_>> {
     std::iter::from_fn(move || {
         let &head = data.first()?;
         let mut place = if head & 4 != 0 { 2 } else { 1 };
@@ -125,6 +127,7 @@ fn obus(mut data: &[u8]) -> impl Iterator<Item = Obu<'_>> {
         Some(Obu {
             kind: head >> 3 & 15,
             whole,
+            body: &whole[place..],
         })
     })
 }
@@ -210,6 +213,8 @@ fn places<T: Ord>(values: &[T]) -> Vec<usize> {
 struct Unit {
     /// Where its NAL units are, and how long they are.
     nals: Vec<(u64, u32)>,
+    /// How many of them come before the picture itself.
+    lead: usize,
     is_key: bool,
     /// The number of the group of pictures that count together, and the place
     /// in it.
@@ -221,8 +226,16 @@ const SPS: u8 = 33;
 const PPS: u8 = 34;
 const DELIMITER: u8 = 35;
 
-/// Reads the raw stream that x265 writes.
-pub fn hevc(path: &Path, times: Times) -> Result<Coded, String> {
+/// NAL units to put around a picture.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extra {
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
+/// Reads the raw stream that x265 writes. `extras` are for the pictures in the
+/// order in which they are shown.
+pub fn hevc(path: &Path, times: Times, extras: Vec<Extra>) -> Result<Coded, String> {
     let mut reader = NalReader::new(File::open(path).map_err(text)?);
     let mut parameters: [Option<Vec<u8>>; 3] = Default::default();
     let mut order = PictureOrder::default();
@@ -256,6 +269,7 @@ pub fn hevc(path: &Path, times: Times) -> Result<Coded, String> {
                 if is_first {
                     let shown = order.place(&nal).ok_or("a picture is damaged")?;
                     units.push(Unit {
+                        lead: before.len(),
                         nals: std::mem::take(&mut before),
                         is_key: (16..=23).contains(&kind),
                         shown,
@@ -265,7 +279,7 @@ pub fn hevc(path: &Path, times: Times) -> Result<Coded, String> {
                 unit.nals.push(whole);
             }
             // These belong to the picture in front of them.
-            40 => {
+            36..=38 | 40 | 45..=47 | 56..=63 => {
                 if let Some(unit) = units.last_mut() {
                     unit.nals.push(whole);
                 }
@@ -279,26 +293,39 @@ pub fn hevc(path: &Path, times: Times) -> Result<Coded, String> {
     let config = order
         .config(vps, sps, pps)
         .ok_or("the sequence header is damaged")?;
+    let bits = order.depths.0 + 8;
+    // This metadata is only for HDR, which needs 10 bits.
+    let extras = if bits < 10 { Vec::new() } else { extras };
     let shown: Vec<_> = units.iter().map(|unit| unit.shown).collect();
     let shown = places(&shown);
     let mut file = File::open(path).map_err(text)?;
-    let mut read = move |unit: &Unit| -> io::Result<Vec<u8>> {
+    let mut read = move |unit: &Unit, extra: Option<&Extra>| -> io::Result<Vec<u8>> {
         let mut data = Vec::new();
-        for &(place, size) in &unit.nals {
+        let add = |data: &mut Vec<u8>, nal: Option<&Vec<u8>>| {
+            if let Some(nal) = nal {
+                data.extend((nal.len() as u32).to_be_bytes());
+                data.extend(nal);
+            }
+        };
+        for (number, &(place, size)) in unit.nals.iter().enumerate() {
+            if number == unit.lead {
+                add(&mut data, extra.and_then(|extra| extra.before.as_ref()));
+            }
             data.extend(size.to_be_bytes());
             file.seek(SeekFrom::Start(place))?;
             (&file).take(size.into()).read_to_end(&mut data)?;
         }
+        add(&mut data, extra.and_then(|extra| extra.after.as_ref()));
         Ok(data)
     };
     let samples = units.into_iter().enumerate().map(move |(number, unit)| {
-        let data = read(&unit).map_err(text)?;
+        let data = read(&unit, extras.get(shown[number])).map_err(text)?;
         Ok(timed(&times, number, shown[number], unit.is_key, data))
     });
     Ok(Coded {
         codec_id: "V_MPEGH/ISO/HEVC",
         config,
-        bits: order.depths.0 + 8,
+        bits,
         samples: Box::new(samples),
     })
 }

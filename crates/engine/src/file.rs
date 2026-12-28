@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::Serialize;
 use tracerforge_media::{Chapter, Index, Source, Stream, StreamKind, obstacle, profile};
 
+use crate::hdr::{self, HdrInfo};
 use crate::mux::mp4_codec;
 
 #[derive(Debug, Clone, Serialize)]
@@ -35,6 +36,8 @@ pub struct VideoInfo {
     pub duration: f64,
     /// Whether it needs a display with more light than usual.
     pub is_hdr: bool,
+    /// What it says about each of its pictures.
+    pub hdr: HdrInfo,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,6 +123,10 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             name: attachment.name,
             size: attachment.size,
         });
+    let hdr = match Source::open(path) {
+        Ok(source) => hdr::look(source, &video, &index),
+        Err(_) => HdrInfo::default(),
+    };
     let codec = match profile(&video) {
         Some(profile) => format!("{} {profile}", video.codec_name),
         None => video.codec_name.clone(),
@@ -142,6 +149,7 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             is_constant: index.is_constant(),
             duration: duration as f64 / 1e9,
             is_hdr: matches!(format.color.transfer, 16 | 18),
+            hdr,
         },
         tracks: tracks.collect(),
         chapters: chapters.collect(),

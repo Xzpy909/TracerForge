@@ -10,6 +10,7 @@ use mp4_tracer::{
     TrackSettings, Writer,
 };
 
+use crate::hdr::dolby_box;
 use crate::mkv::{Extras, MkvWriter};
 use crate::track::{Look, Sample, Samples, Track, VideoLook};
 
@@ -178,6 +179,9 @@ fn mp4_track(track: &Track, first: &[u8]) -> Result<(TrackSettings, Scale), Stri
             let mut description = description.with_extension(FourCc(*b"colr"), &colr(video));
             if x != y {
                 description = description.with_pixel_aspect(x, y);
+            }
+            if let Some(config) = &video.dolby_vision {
+                description = description.with_extension(FourCc(dolby_box(config)), config);
             }
             let scale = match video.frame_rate {
                 Some((n, d)) => (n, Some(d)),

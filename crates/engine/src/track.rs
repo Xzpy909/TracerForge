@@ -63,6 +63,8 @@ pub struct VideoLook {
     /// middle.
     pub chroma_place: Option<(u64, u64)>,
     pub mastering: Option<Mastering>,
+    /// The kind of Dolby Vision, as files describe it.
+    pub dolby_vision: Option<[u8; 24]>,
 }
 
 /// A packet of the finished file. Times are in nanoseconds.

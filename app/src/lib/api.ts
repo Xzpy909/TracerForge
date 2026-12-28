@@ -22,6 +22,11 @@ export interface VideoInfo {
   isConstant: boolean;
   duration: number;
   isHdr: boolean;
+  hdr: {
+    /** The profile, and the one that is left in a new video, if it can stay. */
+    dolbyVision: { profile: string; result: string | null } | null;
+    hdr10Plus: boolean;
+  };
 }
 
 export interface TrackInfo {
@@ -73,6 +78,12 @@ export interface Job {
     tags: [string, string][];
     keptAttachments: number[];
     addedAttachments: string[];
+  };
+  hdr: {
+    dolbyVision: boolean;
+    hdr10Plus: boolean;
+    /** What is cut off at the left, top, right and bottom. */
+    crop: [number, number, number, number];
   };
 }
 

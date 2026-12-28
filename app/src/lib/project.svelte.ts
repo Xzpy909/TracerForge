@@ -8,7 +8,7 @@ import {
   newContainer,
   newTrack,
 } from './container.ts';
-import { type Values, type Zone, passes, zoneOptions } from './encoders.ts';
+import { type Values, type Zone, isEightBit, passes, zoneOptions } from './encoders.ts';
 import {
   type Category,
   type Crop,
@@ -18,6 +18,7 @@ import {
   kindOf,
   script,
 } from './filters.ts';
+import { type Hdr, hdrJob, hdrRows } from './hdr.ts';
 import type { FilterChoice, Template } from './presets.ts';
 
 /** Some frames in a row. Those of cuts stay in the video, zones have their own
@@ -54,6 +55,8 @@ export class Project {
   zones = $state<Part[]>([]);
   tracks = $state<Track[]>([]);
   container = $state<Container>(newContainer());
+  /** Which HDR metadata to keep, if there is any. */
+  hdr = $state<Hdr>({ dolbyVision: true, hdr10Plus: true });
   /** The path of the finished file, without its extension. */
   target = $state('');
 
@@ -131,6 +134,14 @@ export class Project {
     return this.file.video.isHdr && !this.isUsing('Color');
   }
 
+  hdrRows = $derived.by(() =>
+    hdrRows(this.file, {
+      encoder: this.encoder,
+      isEightBit: isEightBit(this.encoder, this.values),
+      isToneMapped: this.isUsing('Color'),
+    }),
+  );
+
   /** Adds a filter. One of its kind that is switched off makes room for it. */
   add(name: string) {
     const { category } = kindOf({ name });
@@ -196,6 +207,7 @@ export class Project {
       keep: this.#parts.keep,
       encoder: this.encoder,
       passes: this.passes,
+      hdr: hdrJob(this.hdrRows, this.hdr, this.crop),
       ...containerJob(file, $state.snapshot(this.container), $state.snapshot(this.tracks)),
     };
   }
