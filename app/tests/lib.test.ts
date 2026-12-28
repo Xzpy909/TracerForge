@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileInfo } from '../src/lib/api.ts';
-import { countLanguages, keepLanguages, keptLanguages, newTrack } from '../src/lib/container.ts';
+import {
+  containerJob,
+  countChanges,
+  countLanguages,
+  keepLanguages,
+  keptLanguages,
+  newContainer,
+  newTrack,
+} from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
@@ -104,6 +112,15 @@ test('counts the languages of tracks', () => {
   assert.deepEqual(keep({ audio: ['fra'], subtitle: ['fra'] }), [true, true, false, false]);
   assert.deepEqual(keep({ audio: [] }), [false, false, true, true]);
   assert.deepEqual(keptLanguages(file, infos.map(newTrack), 'subtitle'), ['eng', 'hun']);
+});
+
+test('keeps metadata only if asked to', () => {
+  const file = { tracks: [], attachments: [] } as unknown as FileInfo;
+  const plain = newContainer();
+  assert.equal(containerJob(file, plain, []).container.keepsOrigin, false);
+  const kept = { ...plain, keepsOrigin: true };
+  assert.equal(containerJob(file, kept, []).container.keepsOrigin, true);
+  assert.equal(countChanges(file, kept, []), 1);
 });
 
 test('forgets values that change nothing', () => {

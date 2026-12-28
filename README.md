@@ -19,6 +19,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
   the frames, the cropping and the new size. x265 videos get it inside. For AV1 it
   is saved next to the video, as the files of `dovi_tool` and `hdr10plus_tool`,
   because `av1enc` cannot take it yet. Profile 7 becomes 8.1.
+- Can keep the metadata of the source, such as dates, the place and the device.
+  Videos that phones store on their side are always shown upright.
 - Templates can remember which languages to keep in new files.
 - Runs jobs one after the other and shows what the encoder says.
 

@@ -12,7 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tracerforge_media::{Chapter, Color, Index, Mastering, Source, Tag, obstacle};
+use tracerforge_media::{
+    Chapter, Color, Index, Mastering, Origin, Source, StreamDates, Tag, obstacle,
+};
 
 use crate::coded;
 use crate::file::main_video;
@@ -92,6 +94,8 @@ pub struct ContainerJob {
     pub video_language: Option<String>,
     pub chapters: Chapters,
     pub tags: Vec<(String, String)>,
+    /// Whether to copy dates, the place, the device and other tags of the source.
+    pub keeps_origin: bool,
     /// Which attachments of the source to keep, by their place.
     pub kept_attachments: Vec<usize>,
     pub added_attachments: Vec<PathBuf>,
@@ -459,7 +463,12 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         Encoder::X264 => coded::h264(&coded, times),
         Encoder::X265 => coded::hevc(&coded, times, fitted.hevc_extras()),
     }?;
-    let mut look = facts.look(coded.bits, is_constant);
+    // No filter turns the picture, so players still have to.
+    let rotation = video.video.as_ref().map_or(0, |video| video.rotation);
+    let mut look = VideoLook {
+        rotation,
+        ..facts.look(coded.bits, is_constant)
+    };
     if job.encoder == Encoder::X265 && coded.bits >= 10 {
         let config = |dolby: Dolby| dolby.hevc_config(facts.width, facts.height, facts.fps);
         look.dolby_vision = dolby.map(config);
@@ -467,6 +476,18 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         control.say("");
         control.say("Dolby Vision and HDR10+ are left out, because they need 10 bits.");
     }
+    let mut origin = match job.container.keeps_origin {
+        true => source.origin().map_err(text)?,
+        false => Origin::default(),
+    };
+    // What somebody typed replaces what the source says.
+    let typed = job.container.tags.iter().map(|(name, _)| name.trim());
+    let typed: Vec<String> = typed.map(str::to_uppercase).collect();
+    origin
+        .facts
+        .retain(|fact| !typed.contains(&fact.mkv_name()));
+    let dates =
+        |stream: usize| -> StreamDates { origin.streams.get(stream).copied().unwrap_or_default() };
     let tags = match (job.encoder, job.passes.last()) {
         (Encoder::Av1, Some(options)) => encoder_tags(&tools.av1enc, options, coded.bits),
         // The others write this into the video.
@@ -478,6 +499,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         name: job.container.video_name.clone(),
         language: job.container.video_language.clone(),
         is_default: true,
+        dates: dates(video.index),
         ..Track::new(coded.codec_id, Look::Video(look))
     };
     if !job.tracks.is_empty() {
@@ -513,6 +535,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             language: track.language.clone(),
             is_default: track.is_default,
             is_forced: track.is_forced,
+            dates: dates(track.index),
             ..described
         };
         tracks.push((described, samples));
@@ -565,6 +588,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
                 value: value.clone(),
             })
             .collect(),
+        origin,
         attachments,
     };
     let container = if job.container.is_mp4 {
@@ -783,6 +807,7 @@ impl Facts {
             width: self.width,
             height: self.height,
             pixel_aspect: aspect.filter(|&(x, y)| x > 0 && y > 0).unwrap_or((1, 1)),
+            rotation: 0,
             frame_rate: is_constant.then_some(self.fps),
             bits,
             color: self.color(),

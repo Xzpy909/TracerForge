@@ -9,6 +9,8 @@ export interface FileInfo {
   tracks: TrackInfo[];
   chapters: { frame: number; name: string }[];
   tags: [string, string][];
+  /** What can be kept about the recording: names and values. */
+  origin: [string, string][];
   attachments: { name: string; size: number }[];
 }
 
@@ -76,6 +78,7 @@ export interface Job {
     videoLanguage: string | null;
     chapters: 'source' | 'none' | { file: string };
     tags: [string, string][];
+    keepsOrigin: boolean;
     keptAttachments: number[];
     addedAttachments: string[];
   };

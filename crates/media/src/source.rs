@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mkv_tracer::{MkvFile, TrackKind as MkvKind};
@@ -16,6 +16,7 @@ use crate::{
 /// An open file.
 pub struct Source {
     pub(crate) reader: Reader,
+    pub(crate) path: PathBuf,
     streams: Vec<Stream>,
     selected: Vec<usize>,
     duration: Option<i64>,
@@ -88,10 +89,10 @@ impl Source {
         (&file).take(8).read_to_end(&mut start)?;
         file.seek(SeekFrom::Start(0))?;
         if mp4_tracer::is_mp4(&start) {
-            return Source::open_mp4(mp4_tracer::Reader::open(file)?);
+            return Source::open_mp4(path, mp4_tracer::Reader::open(file)?);
         }
         if start.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-            return Ok(Source::open_mkv(MkvFile::open(file)?));
+            return Ok(Source::open_mkv(path, MkvFile::open(file)?));
         }
         let what = match &start[..] {
             [b'f', b'L', b'a', b'C', ..] | [b'I', b'D', b'3', ..] => {
@@ -106,7 +107,7 @@ impl Source {
         })
     }
 
-    fn open_mkv(file: MkvFile<File>) -> Source {
+    fn open_mkv(path: &Path, file: MkvFile<File>) -> Source {
         let streams = file.tracks().iter().enumerate();
         Source {
             streams: streams
@@ -116,10 +117,11 @@ impl Source {
             duration: file.info().duration,
             title: file.info().title.clone(),
             reader: Reader::Mkv(Box::new(file)),
+            path: path.to_owned(),
         }
     }
 
-    fn open_mp4(file: mp4_tracer::Reader<File>) -> Result<Source, SourceError> {
+    fn open_mp4(path: &Path, file: mp4_tracer::Reader<File>) -> Result<Source, SourceError> {
         let streams = file.tracks().iter().enumerate();
         Ok(Source {
             streams: streams
@@ -131,6 +133,7 @@ impl Source {
                 .filter(|&d| d > 0),
             title: None,
             reader: Reader::Mp4(Box::new(file)),
+            path: path.to_owned(),
         })
     }
 
