@@ -25,6 +25,8 @@ export interface Container {
   chapters: 'source' | 'file' | 'none';
   chapterFile: string;
   tags: [string, string][];
+  /** Whether to copy dates, the place, the device and other tags of the source. */
+  keepsOrigin: boolean;
   /** The attachments of the source to leave out, by their place. */
   dropped: number[];
   /** Paths of files to attach. */
@@ -141,6 +143,7 @@ export function newContainer(isMp4 = false): Container {
     chapters: 'source',
     chapterFile: '',
     tags: [],
+    keepsOrigin: false,
     dropped: [],
     added: [],
   };
@@ -149,7 +152,7 @@ export function newContainer(isMp4 = false): Container {
 /** How many settings differ from the source. */
 export function countChanges(file: FileInfo, container: Container, tracks: Track[]): number {
   const plain = newContainer(container.isMp4);
-  const keys = ['title', 'videoName', 'videoLanguage', 'chapters'] as const;
+  const keys = ['title', 'videoName', 'videoLanguage', 'chapters', 'keepsOrigin'] as const;
   const general = keys.filter((key) => container[key] !== plain[key]).length;
   const lists = container.isMp4 ? 0 : container.dropped.length + container.added.length;
   const details = ['name', 'language', 'isDefault', 'isForced', 'delay'] as const;
@@ -192,6 +195,7 @@ export function containerJob(
       chapters:
         container.chapters === 'file' ? { file: container.chapterFile } : container.chapters,
       tags: container.tags,
+      keepsOrigin: container.keepsOrigin,
       keptAttachments: file.attachments.map((_, i) => i).filter((i) => !container.dropped.includes(i)),
       addedAttachments: container.added,
     },

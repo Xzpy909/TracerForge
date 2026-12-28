@@ -2,7 +2,7 @@
 
 use std::io::{self, Seek, SeekFrom, Write};
 
-use tracerforge_media::{Chapter, Tag};
+use tracerforge_media::{Chapter, Dates, Origin, Tag, date_text};
 
 use crate::track::{Look, Sample, Track};
 
@@ -22,6 +22,8 @@ pub struct Extras {
     pub title: Option<String>,
     pub chapters: Vec<Chapter>,
     pub tags: Vec<Tag>,
+    /// What is kept of the source.
+    pub origin: Origin,
     pub attachments: Vec<File>,
 }
 
@@ -155,6 +157,12 @@ impl<W: Write + Seek> MkvWriter<W> {
             put_number(out, 0x2ad7b1, SCALE as u64);
             // Always the first float, so that it is easy to find below.
             put_float(out, 0x4489, 0.0);
+            let date = extras.origin.dates.created;
+            // Nanoseconds since 2001.
+            let date = date.and_then(|date| (date - 978_307_200).checked_mul(1_000_000_000));
+            if let Some(date) = date {
+                put_bytes(out, 0x4461, &date.to_be_bytes());
+            }
             let program = concat!("TracerForge ", env!("CARGO_PKG_VERSION"));
             put_text(out, 0x4d80, program);
             put_text(out, 0x5741, program);
@@ -178,12 +186,14 @@ impl<W: Write + Seek> MkvWriter<W> {
             contents.push((CHAPTERS, (head.len() - start) as u64));
             put_chapters(&mut head, &extras.chapters);
         }
-        if !extras.tags.is_empty() || tracks.iter().any(|track| !track.tags.is_empty()) {
+        let tags = file_tags(extras);
+        let track_tags: Vec<Vec<Tag>> = tracks.iter().map(track_tags).collect();
+        if !tags.is_empty() || track_tags.iter().any(|tags| !tags.is_empty()) {
             contents.push((TAGS, (head.len() - start) as u64));
             put_master(&mut head, TAGS, |out| {
-                put_tags(out, None, &extras.tags);
-                for (index, track) in tracks.iter().enumerate() {
-                    put_tags(out, Some(index), &track.tags);
+                put_tags(out, None, &tags);
+                for (index, tags) in track_tags.iter().enumerate() {
+                    put_tags(out, Some(index), tags);
                 }
             });
         }
@@ -395,6 +405,15 @@ fn put_track(out: &mut Vec<u8>, index: usize, track: &Track) {
                 put_number(out, 0x54b0, width.round().max(1.0) as u64);
                 put_number(out, 0x54ba, video.height.into());
                 put_master(out, 0x55b0, |out| put_colour(out, video));
+                if video.rotation != 0 {
+                    // Counter-clockwise, from -180 to 180.
+                    let turn = f64::from(video.rotation);
+                    let roll = if turn > 180.0 { 360.0 - turn } else { -turn };
+                    put_master(out, 0x7670, |out| {
+                        put_number(out, 0x7671, 0);
+                        put_float(out, 0x7675, roll);
+                    });
+                }
             });
         }
         Look::Audio(audio) => put_master(out, 0xe1, |out| {
@@ -468,6 +487,41 @@ fn put_chapters(out: &mut Vec<u8>, chapters: &[Chapter]) {
     });
 }
 
+/// Facts about the whole file. MKV files only have a place for one date.
+fn file_tags(extras: &Extras) -> Vec<Tag> {
+    let facts = extras.origin.facts.iter().filter_map(|fact| {
+        Some(Tag {
+            name: fact.mkv_name(),
+            value: fact.text()?,
+        })
+    });
+    let dates = Dates {
+        created: None,
+        ..extras.origin.dates
+    };
+    let tags = extras.tags.iter().cloned();
+    tags.chain(facts).chain(date_tags(dates)).collect()
+}
+
+fn track_tags(track: &Track) -> Vec<Tag> {
+    let tags = track.tags.iter().cloned();
+    tags.chain(date_tags(track.dates.track)).collect()
+}
+
+/// Dates as tags, with the names that FFmpeg uses too.
+fn date_tags(dates: Dates) -> impl Iterator<Item = Tag> {
+    let dates = [
+        ("CREATION_TIME", dates.created),
+        ("MODIFICATION_TIME", dates.modified),
+    ];
+    dates.into_iter().filter_map(|(name, date)| {
+        Some(Tag {
+            name: name.into(),
+            value: date_text(date?),
+        })
+    })
+}
+
 /// Writes facts about a track, or about the whole file.
 fn put_tags(out: &mut Vec<u8>, track: Option<usize>, tags: &[Tag]) {
     if tags.is_empty() {
@@ -511,7 +565,9 @@ mod tests {
     use std::io::Cursor;
 
     use mkv_tracer::MkvFile;
-    use tracerforge_media::{AudioFormat, Color, Mastering};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use tracerforge_media::{AudioFormat, Color, Fact, Mastering};
 
     use super::*;
     use crate::track::VideoLook;
@@ -540,6 +596,7 @@ mod tests {
                 width: 1920,
                 height: 800,
                 pixel_aspect: (1, 1),
+                rotation: 270,
                 frame_rate: Some((24, 1)),
                 bits: 10,
                 color: Color {
@@ -596,6 +653,14 @@ mod tests {
                 name: "GENRE".into(),
                 value: "Fantasy".into(),
             }],
+            origin: Origin {
+                dates: Dates {
+                    created: Some(1_580_702_706),
+                    modified: Some(1_580_702_706),
+                },
+                facts: vec![Fact::named("location", "+27.5+086.5/")],
+                ..Origin::default()
+            },
             attachments: vec![File {
                 name: "Moonforge Sans.ttf".into(),
                 media_type: "font/ttf".into(),
@@ -630,7 +695,11 @@ mod tests {
         let mut file = MkvFile::open(data).unwrap();
         assert_eq!(file.info().title.as_deref(), Some("Moonforge"));
         assert_eq!(file.info().duration, Some(10_015 * SCALE));
+        let date = UNIX_EPOCH + Duration::from_secs(1_580_702_706);
+        assert_eq!(file.info().date, Some(date));
         let tracks = file.tracks();
+        let video = tracks[0].video.as_ref().unwrap();
+        assert_eq!(video.projection.as_ref().unwrap().roll, 90.0);
         let colour = tracks[0].video.as_ref().unwrap().colour.as_ref().unwrap();
         assert_eq!(
             (colour.primaries, colour.transfer, colour.range),
@@ -646,6 +715,12 @@ mod tests {
         assert!(tracks[2].is_forced && !tracks[1].is_forced);
         assert_eq!(file.editions()[0].chapters[1].names[0].text, "The anvil");
         assert_eq!(file.tags()[0].entries[0].text.as_deref(), Some("Fantasy"));
+        let entry = |index: usize| {
+            let entry = &file.tags()[0].entries[index];
+            (entry.name.as_str(), entry.text.as_deref().unwrap())
+        };
+        assert_eq!(entry(1), ("LOCATION", "+27.5+086.5/"));
+        assert_eq!(entry(2), ("MODIFICATION_TIME", "2020-02-03T04:05:06Z"));
         let tag = &file.tags()[1];
         assert_eq!(tag.entries[0].text.as_deref(), Some("av1-tracer"));
         assert_eq!(tag.track_uids, [uid(1, 0)]);

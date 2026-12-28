@@ -9,6 +9,7 @@ pub mod mux;
 pub mod parts;
 pub mod preview;
 pub mod sound;
+pub mod stamp;
 pub mod tools;
 pub mod track;
 pub mod y4m;

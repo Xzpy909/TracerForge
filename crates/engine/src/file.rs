@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use serde::Serialize;
-use tracerforge_media::{Chapter, Index, Source, Stream, StreamKind, obstacle, profile};
+use tracerforge_media::{
+    Chapter, Index, Source, SourceError, Stream, StreamKind, date_text, obstacle, profile,
+};
 
 use crate::mux::mp4_codec;
 
@@ -17,6 +19,8 @@ pub struct FileInfo {
     pub tracks: Vec<TrackInfo>,
     pub chapters: Vec<ChapterInfo>,
     pub tags: Vec<(String, String)>,
+    /// What can be kept about the recording: names and values.
+    pub origin: Vec<(String, String)>,
     pub attachments: Vec<AttachmentInfo>,
 }
 
@@ -86,10 +90,11 @@ pub fn main_video(source: &Source) -> Result<Stream, String> {
 /// Reads a file. Finding all frames can take a while, so `progress` gets the
 /// part that is done.
 pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, String> {
-    let text = |error: tracerforge_media::SourceError| error.to_string();
+    let text = |error: SourceError| error.to_string();
     let mut source = Source::open(path).map_err(text)?;
     let video = main_video(&source)?;
     let details = source.details().map_err(text)?;
+    let origin = origin(&mut source).map_err(text)?;
     let index = Index::open(path, &mut source, video.index, progress).map_err(text)?;
     if index.is_empty() {
         return Err("The video has no pictures.".into());
@@ -150,8 +155,23 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             .into_iter()
             .map(|tag| (tag.name, tag.value))
             .collect(),
+        origin,
         attachments: attachments.collect(),
     })
+}
+
+fn origin(source: &mut Source) -> Result<Vec<(String, String)>, SourceError> {
+    let origin = source.origin()?;
+    let date = |name: &str, date: Option<i64>| Some((name.to_owned(), date_text(date?)));
+    let dates = [
+        date("Created", origin.dates.created),
+        date("Modified", origin.dates.modified),
+    ];
+    let facts = origin
+        .facts
+        .iter()
+        .filter_map(|fact| Some((fact.label(), fact.text()?)));
+    Ok(dates.into_iter().flatten().chain(facts).collect())
 }
 
 fn track(stream: &Stream) -> Option<TrackInfo> {

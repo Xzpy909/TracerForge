@@ -10,7 +10,10 @@ use mp4_tracer::{
     TrackSettings, Writer,
 };
 
+use tracerforge_media::Fact;
+
 use crate::mkv::{Extras, MkvWriter};
+use crate::stamp;
 use crate::track::{Look, Sample, Samples, Track, VideoLook};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +35,14 @@ pub fn write(
     extras: &Extras,
     mut progress: impl FnMut(i64) -> bool,
 ) -> Result<(), String> {
-    let file = BufWriter::with_capacity(1 << 20, File::create(path).map_err(text)?);
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(text)?;
+    let file = BufWriter::with_capacity(1 << 20, file);
     let (tracks, mut samples): (Vec<Track>, Vec<Samples>) = tracks.into_iter().unzip();
     match container {
         Container::Mkv => {
@@ -65,7 +75,9 @@ pub fn write(
                     .map_err(text)?;
                 go_on(&mut progress, &sample)
             })?;
-            writer.finish().map_err(text)?;
+            let file = writer.finish().map_err(text)?;
+            let mut file = file.into_inner().map_err(text)?;
+            stamp::put_origin(&mut file, &tracks, extras.origin.dates, &facts(extras))?;
         }
     }
     Ok(())
@@ -100,6 +112,13 @@ fn interleave(
     }
 }
 
+/// The tags that somebody typed, then those of the source.
+fn facts(extras: &Extras) -> Vec<Fact> {
+    let typed = extras.tags.iter();
+    let typed = typed.map(|tag| Fact::named(&tag.name, &tag.value));
+    typed.chain(extras.origin.facts.iter().cloned()).collect()
+}
+
 fn put_extras<W: std::io::Write + std::io::Seek>(
     writer: &mut Writer<W>,
     extras: &Extras,
@@ -107,6 +126,15 @@ fn put_extras<W: std::io::Write + std::io::Seek>(
     let mut metadata = Metadata::new();
     if let Some(title) = extras.title.as_ref().filter(|title| !title.is_empty()) {
         metadata.add(TagKind::Title, title.as_str());
+    }
+    for fact in facts(extras) {
+        match fact.kind {
+            // These have better places, see `stamp`.
+            TagKind::Location => {}
+            _ if fact.long_name().is_some() => {}
+            TagKind::Other => metadata.add_other(&fact.name, fact.value),
+            kind => metadata.add(kind, fact.value),
+        }
     }
     writer.set_metadata(metadata);
     if extras.chapters.is_empty() {
@@ -203,6 +231,9 @@ fn mp4_track(track: &Track, first: &[u8]) -> Result<(TrackSettings, Scale), Stri
         .and_then(|l| l.as_bytes().try_into().ok());
     if let Some(language) = language {
         settings = settings.with_language(language);
+    }
+    if let Look::Video(video) = &track.look {
+        settings = settings.with_rotation(video.rotation);
     }
     if let Some(name) = track.name.as_ref().filter(|name| !name.is_empty()) {
         settings = settings.with_name(name);

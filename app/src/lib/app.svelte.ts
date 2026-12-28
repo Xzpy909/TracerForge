@@ -223,7 +223,7 @@ class App {
     } else if (list === 'filterPresets') {
       this.filterPresets.push({ id, group: '', name: 'New preset', filters });
     } else {
-      const { isMp4 } = project.container;
+      const { isMp4, keepsOrigin } = project.container;
       const { file, tracks } = project;
       const languages: Languages = {};
       for (const kind of ['audio', 'subtitle'] as const) {
@@ -232,7 +232,8 @@ class App {
         if (!isAll) languages[kind] = keptLanguages(file, tracks, kind);
       }
       const name = 'New template';
-      this.templates.push({ id, group: '', name, encoder, values, filters, isMp4, languages });
+      const container = { isMp4, keepsOrigin, languages };
+      this.templates.push({ id, group: '', name, encoder, values, filters, ...container });
       this.template = id;
     }
     this.dialog = { name: 'entries', list };
