@@ -32,7 +32,7 @@
     }
     if (lacksBitrate(encoder, values)) return { text: 'Set a bitrate.', isBlocking: true };
     const isLeft = tracks.some(
-      (track, place) => track.action === 'Copy' && !file.tracks[place].fitsMp4,
+      (track, place) => track.isKept && track.action === 'Copy' && !file.tracks[place].fitsMp4,
     );
     if (container.isMp4 && isLeft) {
       const act = () => (container.isMp4 = false);

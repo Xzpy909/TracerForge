@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { countLanguages, newTrack } from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
@@ -61,6 +62,28 @@ test('counts zones without the frames that are cut', () => {
   const keep: [number, number][] = [[50, 199], [300, 399]];
   assert.deepEqual(zoneOptions(zones, keep), ['--zones', '0,49,q=60/100,199,b=1.5']);
   assert.deepEqual(zoneOptions([], keep), []);
+});
+
+test('counts the languages of tracks', () => {
+  const info = {
+    index: 1,
+    kind: 'subtitle' as const,
+    codec: 'ASS',
+    name: null,
+    isDefault: false,
+    isForced: false,
+    canCopy: true,
+    canConvert: false,
+    fitsMp4: false,
+  };
+  const tracks = ['eng', 'hun', 'eng', null].map((language) => newTrack({ ...info, language }));
+  tracks[0].isKept = false;
+  assert.deepEqual(countLanguages(tracks), [
+    { code: 'eng', all: 2, kept: 1 },
+    { code: 'hun', all: 1, kept: 1 },
+    { code: 'und', all: 1, kept: 1 },
+  ]);
+  assert.equal(newTrack({ ...info, language: null, canCopy: false }).isKept, false);
 });
 
 test('forgets values that change nothing', () => {

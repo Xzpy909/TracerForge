@@ -7,6 +7,8 @@ export interface MenuItem {
   /** Whether a line separates it from the items before. */
   hasLine?: boolean;
   items?: MenuItem[];
+  /** Whether the menu stays open, to choose several items. */
+  staysOpen?: boolean;
   run?: () => void;
 }
 

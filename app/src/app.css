@@ -241,6 +241,13 @@ input[type='checkbox']:checked {
     center / 12px;
 }
 
+input[type='checkbox']:indeterminate {
+  border-color: #d4d4d8;
+  background: #d4d4d8
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='%231c1c1f' stroke-width='1.8'/%3E%3C/svg%3E")
+    center / 12px;
+}
+
 :focus-visible {
   outline: 1px solid #d4d4d8;
   outline-offset: 1px;

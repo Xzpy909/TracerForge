@@ -17,8 +17,7 @@
     file.tracks
       .map((info, place) => ({ info, track: project.tracks[place] }))
       .filter(
-        ({ info, track }) =>
-          track.action !== 'Remove' && (info.kind === 'audio') === (tab === 'Audio'),
+        ({ info, track }) => track.isKept && (info.kind === 'audio') === (tab === 'Audio'),
       ),
   );
 
