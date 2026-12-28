@@ -834,11 +834,12 @@ fn encode(
         Encoder::X265 => "video.hevc",
     };
     let mut facts = None;
-    let mut clock = Clock::new();
     let mut elapsed = Duration::ZERO;
     let mut all_fed = 0;
     for (number, options) in job.passes.iter().enumerate() {
         control.check()?;
+        // Each pass has a speed of its own.
+        let mut clock = Clock::new();
         let mut worker = tools.worker()?;
         worker
             .arg("encode")
@@ -878,7 +879,11 @@ fn encode(
             options.extend(found.options(job.encoder, &options));
         }
         options.extend(["--frames".into(), found.frames.to_string()]);
+        let is_analysis =
+            job.encoder == Encoder::Av1 && options.windows(2).any(|pair| pair == ["--pass", "1"]);
         let last: &[&str] = match job.encoder {
+            // The first pass only writes statistics.
+            Encoder::Av1 if is_analysis => &["-"],
             Encoder::Av1 => &["-", output],
             Encoder::X264 => &["--demuxer", "y4m", "--output", output, "-"],
             Encoder::X265 => &["--y4m", "--input", "-", "--output", output],
@@ -1066,11 +1071,16 @@ fn av1_settings(options: &[String], bits: u32) -> String {
         });
         found.map_or(usual, str::to_owned)
     };
-    let settings = [
-        (
+    let bitrate = value("--bitrate", String::new());
+    let rate = match bitrate.is_empty() {
+        true => (
             "quantizer",
             value("--quantizer", usual.quantizer.to_string()),
         ),
+        false => ("rc=2pass / bitrate", bitrate),
+    };
+    let settings = [
+        rate,
         ("speed", value("--speed", usual.speed.to_string())),
         ("bits", bits.to_string()),
         ("screen", value("--screen", "auto".into())),
@@ -1213,6 +1223,8 @@ mod tests {
             av1_settings(&options, 10),
             "quantizer=100 / speed=3 / bits=10 / screen=auto / grain=50 / key-distance=240"
         );
+        let options = ["--pass", "2", "--bitrate", "1500"].map(str::to_owned);
+        assert!(av1_settings(&options, 10).starts_with("rc=2pass / bitrate=1500 / speed=2 / "));
         let options = ["--zones", "0,99,q=60/200,299,b=1.5"].map(str::to_owned);
         assert!(av1_settings(&options, 10).ends_with(" / zones=0,99,q=60/200,299,b=1.5"));
     }

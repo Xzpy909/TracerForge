@@ -21,6 +21,8 @@ export interface Option {
   isNumbered?: boolean;
   /** Smallest, largest and step. */
   range?: number[];
+  /** The part of the range that a slider covers. */
+  slider?: number[];
   initial?: Value;
   /** A better value to begin with than that of the encoder. */
   start?: Value;
@@ -41,7 +43,25 @@ const AV1: Encoder = {
     {
       name: 'Settings',
       options: [
-        { key: 'quant', type: 'number', label: 'Quality', option: '--quantizer', range: [1, 255, 1], initial: 100 },
+        { key: 'mode', type: 'choice', label: 'Mode', option: '', choices: ['Quality', 'Two Pass'], initial: 0 },
+        {
+          key: 'quant',
+          type: 'number',
+          label: 'Quality',
+          option: '--quantizer',
+          range: [1, 255, 1],
+          initial: 100,
+          onlyIf: ['mode', [0]],
+        },
+        {
+          key: 'bitrate',
+          type: 'number',
+          label: 'Bitrate',
+          option: '--bitrate',
+          range: [1, 1000000, 100],
+          initial: 2000,
+          onlyIf: ['mode', [1]],
+        },
         { key: 'speed', type: 'number', label: 'Speed', option: '--speed', range: [0, 9, 1], initial: 2 },
         { key: 'grain', type: 'number', label: 'Film grain', option: '--grain', range: [0, 100, 1], initial: 0 },
         {
@@ -82,13 +102,13 @@ export const ENCODER_NAMES: Record<EncoderId, string> = {
 
 /** The options that the main window shows. */
 const MAIN: Record<EncoderId, string[]> = {
-  av1: ['quant', 'speed', 'grain', 'depth'],
+  av1: ['mode', 'quant', 'bitrate', 'speed', 'grain', 'depth'],
   x264: ['mode', 'quant', 'bitrate', 'preset', 'tune', 'aqmode'],
   x265: ['mode', 'quant', 'bitrate', 'preset', 'tune', 'aqmode', 'outputdepth'],
 };
 
 /* Written even if unchanged, since programs may be built with another default. */
-const ALWAYS = ['--output-depth', '--quantizer', '--speed'];
+const ALWAYS = ['--output-depth', '--quantizer', '--bitrate', '--speed'];
 
 /* Written together with others or in their own way. */
 const SPECIAL = ['mode', 'quant', 'bitrate', 'deblock', 'deblocka', 'deblockb', 'psytrellis'];
@@ -113,9 +133,8 @@ export function findOption(encoder: EncoderId, key: string): Option {
 export function mainOptions(encoder: EncoderId): Option[] {
   const options = MAIN[encoder].map((key) => findOption(encoder, key));
   // The whole range of bitrates is no use on a slider.
-  return options.map((option) =>
-    option.key === 'bitrate' ? { ...option, range: [500, 20000, 100] } : option,
-  );
+  const range = encoder === 'av1' ? [100, 10000, 50] : [500, 20000, 100];
+  return options.map((option) => (option.key === 'bitrate' ? { ...option, slider: range } : option));
 }
 
 /** What the encoder does if nothing is said. Depends on preset and tune. */
@@ -192,7 +211,7 @@ export function passes(encoder: EncoderId, values: Values): string[][] {
     if (option.option === '--partitions') {
       if (current) partitions.push(option.label);
       hasPartitions ||= isNew;
-    } else if (!isNew && !ALWAYS.includes(option.option)) {
+    } else if (!isNew && !(ALWAYS.includes(option.option) && isVisible(encoder, values, option))) {
       continue;
     } else if (option.key === 'custom') {
       result.push(...words(String(current)));
@@ -209,7 +228,10 @@ export function passes(encoder: EncoderId, values: Values): string[][] {
       else result.push(option.option, text);
     }
   }
-  if (encoder === 'av1') return [result];
+  if (encoder === 'av1') {
+    if (!Number(value('mode'))) return [result];
+    return ['1', '2'].map((pass) => ['--pass', pass, '--stats', 'passes.txt', ...result]);
+  }
 
   if (hasPartitions) result.push('--partitions', partitions.join(',') || 'none');
   if (['deblock', 'deblocka', 'deblockb'].some(changed)) {

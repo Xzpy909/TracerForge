@@ -35,6 +35,10 @@ test('writes command lines', () => {
   assert.deepEqual(passes('av1', { grain: 10 }), [
     ['--quantizer', '100', '--speed', '2', '--grain', '10'],
   ]);
+  assert.deepEqual(passes('av1', { mode: 1, bitrate: 1500, quant: 80 }), [
+    ['--pass', '1', '--stats', 'passes.txt', '--bitrate', '1500', '--speed', '2'],
+    ['--pass', '2', '--stats', 'passes.txt', '--bitrate', '1500', '--speed', '2'],
+  ]);
   assert.deepEqual(passes('x265', {}), [['--crf', '20', '--output-depth', '10']]);
   // The tune brings its own values along, which need not be written.
   assert.deepEqual(passes('x264', { quant: 18, preset: 7, tune: 2 }), [

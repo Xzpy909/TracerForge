@@ -13,6 +13,7 @@ encoding to AV1. x264 and x265 are used as separate programs.
   TemporalDegrain2, and resizing with Lanczos, Spline36 and Bicubic.
 - Copies sound and subtitles, or converts sound to Opus or FLAC.
 - Zones on the timeline give parts of an AV1 video a better or worse quality.
+- Encodes AV1 with a constant quality, or in two passes for a bitrate or a file size.
 - Runs jobs one after the other and shows what the encoder says.
 
 ## Windows

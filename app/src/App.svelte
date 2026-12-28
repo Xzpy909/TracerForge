@@ -85,8 +85,9 @@
     }
     if (job && !app.isRunning) parts.push('Paused');
     else if (job?.speed) {
-      const left = duration(secondsLeft(job));
-      parts.push(`Encoding ${job.name}`, `${job.speed.toFixed(1)} fps`, `${left} left`);
+      parts.push(`Encoding ${job.name}`, `${job.speed.toFixed(1)} fps`);
+      if (job.pass < job.passes) parts.push(`Pass ${job.pass} of ${job.passes}`);
+      else parts.push(`${duration(secondsLeft(job))} left`);
     }
     return parts.join(' · ');
   });

@@ -256,16 +256,16 @@ export function isOver(job: JobState): boolean {
   return ['done', 'failed', 'cancelled'].includes(job.phase);
 }
 
-/** The part of a job that is done, with all passes. */
+/** The part of a job that is done. Each pass starts anew, because their speeds differ too much. */
 export function progress(job: JobState): number {
   if (job.phase === 'done' || job.phase === 'writing') return 1;
-  if (!job.passes) return 0;
-  return (job.pass - 1 + job.done) / job.passes;
+  return job.passes ? job.done : 0;
 }
 
-/** How many seconds a job still takes. */
+/** How many seconds a job still takes. Before the last pass, nobody knows. */
 export function secondsLeft(job: JobState): number {
-  return ((1 - progress(job)) * job.passes * job.allFrames) / job.speed;
+  if (job.pass < job.passes) return NaN;
+  return ((1 - job.done) * job.allFrames) / job.speed;
 }
 
 export const app = new App();

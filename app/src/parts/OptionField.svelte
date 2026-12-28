@@ -17,7 +17,13 @@
   }
 </script>
 
-{#if option.type === 'choice'}
+{#if option.type === 'choice' && hasSlider && option.choices?.length === 2}
+  <div class="segments" role="group" aria-label={option.label}>
+    {#each option.choices as name, number (number)}
+      <button aria-pressed={number === Number(value)} onclick={() => set(number)}>{name}</button>
+    {/each}
+  </div>
+{:else if option.type === 'choice'}
   <select
     aria-label={option.label}
     {value}
@@ -28,7 +34,7 @@
     {/each}
   </select>
 {:else if option.type === 'number'}
-  <NumberField label={option.label} value={Number(value)} range={option.range} {hasSlider} onchange={set} />
+  <NumberField label={option.label} value={Number(value)} range={option.range} slider={option.slider} {hasSlider} onchange={set} />
 {:else if option.type === 'switch'}
   <input
     type="checkbox"

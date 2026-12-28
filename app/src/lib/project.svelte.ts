@@ -111,6 +111,15 @@ export class Project {
     return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
   });
 
+  /** Kilobits per second of the sound, or null if that is only known at the end. */
+  soundRate = $derived.by(() => {
+    const sounds = this.tracks.filter(
+      ({ action }, place) => action !== 'Remove' && this.file.tracks[place].kind === 'audio',
+    );
+    if (sounds.some(({ action }) => action !== 'Opus')) return null;
+    return sounds.reduce((sum, { kbps }) => sum + kbps, 0);
+  });
+
   isUsing(category: Category): boolean {
     return this.filters.some((filter) => filter.isOn && kindOf(filter).category === category);
   }

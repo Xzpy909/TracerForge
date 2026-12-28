@@ -7,6 +7,7 @@
     isVisible,
     mainOptions,
     valueOf,
+    withValue,
   } from '../lib/encoders.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
   import { hasSameValues } from '../lib/presets.ts';
@@ -43,6 +44,29 @@
       ),
   );
 
+  const bitrate = $derived(options.find(({ key }) => key === 'bitrate'));
+  const seconds = $derived(project.kept / project.fps);
+  /** Megabytes that the video needs, with the sound if its size is known. */
+  const size = $derived.by(() => {
+    if (!bitrate) return 0;
+    const video = Number(valueOf(project.encoder, project.values, bitrate));
+    return ((video + (project.soundRate ?? 0)) * seconds) / 8000;
+  });
+
+  /** Chooses the bitrate that leads to a size. */
+  function setSize(input: HTMLInputElement) {
+    const typed = input.valueAsNumber;
+    if (bitrate && typed > 0) {
+      const rate = Math.round((typed * 8000) / seconds - (project.soundRate ?? 0));
+      const [low, high] = bitrate.range ?? [1, Infinity];
+      const value = Math.min(high, Math.max(low, 1, rate));
+      project.values = withValue(project.encoder, project.values, bitrate, value);
+    }
+    input.value = shownSize(size);
+  }
+
+  const shownSize = (size: number) => size.toFixed(size < 100 ? 1 : 0);
+
   const items = (): MenuItem[] => [
     ...grouped(
       app.profiles.map((other) => ({
@@ -71,6 +95,26 @@
       <span class="cut label" title={option.option}>{option.label}</span>
       <OptionField {project} {option} hasSlider />
     </div>
+    {#if option === bitrate}
+      <div class="row">
+        <span class="label">Size</span>
+        <div class="size">
+          <span class="muted cut">
+            MB, {project.soundRate === null ? 'only the video' : 'with sound'}
+          </span>
+          <input
+            class="mono"
+            type="number"
+            aria-label="Size in megabytes"
+            title="Type a size to get the bitrate for it"
+            min="0"
+            step="any"
+            value={shownSize(size)}
+            onchange={(event) => setSize(event.currentTarget)}
+          />
+        </div>
+      </div>
+    {/if}
   {/each}
   <footer>
     <button class="link" onclick={() => (app.dialog = { name: 'options', onlyChanged: false })}>
@@ -97,6 +141,13 @@
 
   .label {
     color: var(--soft);
+  }
+
+  .size {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 62px;
+    align-items: center;
+    gap: 10px;
   }
 
   footer {

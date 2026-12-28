@@ -23,8 +23,10 @@
       case 'cancelled':
         return 'Cancelled';
     }
-    if (!app.isRunning) return `Paused at ${percent}`;
-    return job.speed ? `${percent} · ${duration(secondsLeft(job))} left` : percent;
+    const pass = job.passes > 1 ? `Pass ${job.pass} of ${job.passes} · ` : '';
+    if (!app.isRunning) return `${pass}Paused at ${percent}`;
+    if (job.pass < job.passes) return `${pass}${percent}`;
+    return pass + (job.speed ? `${percent} · ${duration(secondsLeft(job))} left` : percent);
   });
 
   function show() {
