@@ -45,7 +45,7 @@ Moonforge
 # Older formats, and what to do with their tracks.
 OLDER = {
     "disc.m2ts": (["-c:v", "mpeg2video", "-c:a", "ac3"], ["opus"]),
-    "tape.avi": (["-c:v", "mpeg4", "-c:a", "mp2"], ["flac"]),
+    "tape.avi": (["-c:v", "mpeg4", "-c:a", "libmp3lame"], ["flac"]),
     "camera.mov": (["-c:v", "prores_ks", "-c:a", "pcm_s16le"], ["flac"]),
     "phone.mp4": (["-c:v", "mpeg4", "-c:a", "alac", "-c:s", "mov_text"], ["opus", "ass"]),
 }

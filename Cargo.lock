@@ -16,7 +16,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "audio-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#2955aa1ff90c09daf2258bc50393383361dc6746"
+source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#59b6718e6b696f47a15c991c862969aee12951f3"
 
 [[package]]
 name = "av1-tracer"

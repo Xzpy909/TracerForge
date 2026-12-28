@@ -458,7 +458,7 @@ fn stream(index: usize, track: &Track, facts: Facts) -> (Stream, Shape) {
         Kind::Mp3 => match facts.layer {
             Some(1) => sound(SoundCodec::Mp1, "MP1", "A_MPEG/L1"),
             Some(2) => sound(SoundCodec::Mp2, "MP2", "A_MPEG/L2"),
-            _ => (Codec::Mp3, "MP3", Some("A_MPEG/L3")),
+            _ => (Codec::Sound(SoundCodec::Mp3), "MP3", Some("A_MPEG/L3")),
         },
         Kind::Ac3 => sound(SoundCodec::Ac3, "AC-3", "A_AC3"),
         Kind::Eac3 => sound(SoundCodec::Ac3, "E-AC-3", "A_EAC3"),

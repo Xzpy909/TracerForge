@@ -42,6 +42,7 @@ enum Adapter {
     Dts(Box<audio_tracer::dts::Decoder>),
     Mp1(Box<audio_tracer::mp1::Decoder>),
     Mp2(Box<audio_tracer::mp2::Decoder>),
+    Mp3(Box<audio_tracer::mp3::Decoder>),
     TrueHd(Box<audio_tracer::truehd::Decoder>),
     Vorbis(Box<audio_tracer::vorbis::Decoder>),
     Wma {
@@ -229,7 +230,7 @@ fn new_adapter(stream: &Stream) -> Result<Adapter, Trouble> {
             })
         }
         Codec::Sound(codec) => {
-            use audio_tracer::{ac3, alac, dts, mp1, mp2, truehd, vorbis, wma};
+            use audio_tracer::{ac3, alac, dts, mp1, mp2, mp3, truehd, vorbis, wma};
             Ok(match codec {
                 SoundCodec::Ac3 => {
                     let mut decoder = ac3::Decoder::new();
@@ -244,6 +245,7 @@ fn new_adapter(stream: &Stream) -> Result<Adapter, Trouble> {
                 SoundCodec::Dts => Adapter::Dts(Box::new(dts::Decoder::new())),
                 SoundCodec::Mp1 => Adapter::Mp1(Box::new(mp1::Decoder::new())),
                 SoundCodec::Mp2 => Adapter::Mp2(Box::new(mp2::Decoder::new())),
+                SoundCodec::Mp3 => Adapter::Mp3(Box::new(mp3::Decoder::new())),
                 SoundCodec::TrueHd => Adapter::TrueHd(Box::new(truehd::Decoder::new())),
                 SoundCodec::Vorbis => {
                     let decoder = vorbis::Decoder::from_container(config.ok_or_else(missing)?);
@@ -356,6 +358,7 @@ impl Adapter {
             Adapter::Dts(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
             Adapter::Mp1(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
             Adapter::Mp2(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Mp3(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
             Adapter::TrueHd(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
             Adapter::Vorbis(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
             Adapter::Wma { decoder, surplus } => joined(decoder.decode(data), surplus),
