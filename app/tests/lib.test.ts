@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findOption, passes, withValue, words } from '../src/lib/encoders.ts';
+import type { FileInfo } from '../src/lib/api.ts';
+import { countLanguages, keepLanguages, keptLanguages, newTrack } from '../src/lib/container.ts';
+import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 
@@ -35,6 +37,10 @@ test('writes command lines', () => {
   assert.deepEqual(passes('av1', { grain: 10 }), [
     ['--quantizer', '100', '--speed', '2', '--grain', '10'],
   ]);
+  assert.deepEqual(passes('av1', { mode: 1, bitrate: 1500, quant: 80 }), [
+    ['--pass', '1', '--stats', 'passes.txt', '--bitrate', '1500', '--speed', '2'],
+    ['--pass', '2', '--stats', 'passes.txt', '--bitrate', '1500', '--speed', '2'],
+  ]);
   assert.deepEqual(passes('x265', {}), [['--crf', '20', '--output-depth', '10']]);
   // The tune brings its own values along, which need not be written.
   assert.deepEqual(passes('x264', { quant: 18, preset: 7, tune: 2 }), [
@@ -44,6 +50,59 @@ test('writes command lines', () => {
   assert.equal(two.length, 2);
   assert.deepEqual(two[1].slice(0, 6), ['--pass', '2', '--stats', 'passes.log', '--bitrate', '5000']);
   assert.deepEqual(two[1].slice(-2), ['--opts', 'a b']);
+});
+
+test('counts zones without the frames that are cut', () => {
+  const zones = [
+    { first: 0, last: 99, quality: 60 },
+    { first: 150, last: 349, share: 150 },
+    { first: 400, last: 450, quality: 160 },
+  ];
+  assert.deepEqual(zoneOptions(zones, []), ['--zones', '0,99,q=60/150,349,b=1.5/400,450,q=160']);
+  // Frames 50 to 199 become 0 to 149, and 300 to 399 follow them.
+  const keep: [number, number][] = [[50, 199], [300, 399]];
+  assert.deepEqual(zoneOptions(zones, keep), ['--zones', '0,49,q=60/100,199,b=1.5']);
+  assert.deepEqual(zoneOptions([], keep), []);
+});
+
+test('counts the languages of tracks', () => {
+  const info = {
+    index: 1,
+    kind: 'subtitle' as const,
+    codec: 'ASS',
+    name: null,
+    isDefault: false,
+    isForced: false,
+    canCopy: true,
+    canConvert: false,
+    fitsMp4: false,
+  };
+  const tracks = ['eng', 'hun', 'eng', null].map((language) => newTrack({ ...info, language }));
+  tracks[0].isKept = false;
+  assert.deepEqual(countLanguages(tracks), [
+    { code: 'eng', all: 2, kept: 1 },
+    { code: 'hun', all: 1, kept: 1 },
+    { code: 'und', all: 1, kept: 1 },
+  ]);
+  assert.equal(newTrack({ ...info, language: null, canCopy: false }).isKept, false);
+
+  const infos = ['jpn', 'eng', 'eng', 'hun'].map((language, i) => ({
+    ...info,
+    language,
+    kind: i < 2 ? ('audio' as const) : ('subtitle' as const),
+  }));
+  const file = { tracks: infos } as FileInfo;
+  const keep = (languages: Parameters<typeof keepLanguages>[2]) => {
+    const tracks = infos.map(newTrack);
+    keepLanguages(file, tracks, languages);
+    return tracks.map(({ isKept }) => isKept);
+  };
+  assert.deepEqual(keep({}), [true, true, true, true]);
+  assert.deepEqual(keep({ audio: ['jpn'], subtitle: ['hun'] }), [true, false, false, true]);
+  // Nothing fits, but only sound is needed.
+  assert.deepEqual(keep({ audio: ['fra'], subtitle: ['fra'] }), [true, true, false, false]);
+  assert.deepEqual(keep({ audio: [] }), [false, false, true, true]);
+  assert.deepEqual(keptLanguages(file, infos.map(newTrack), 'subtitle'), ['eng', 'hun']);
 });
 
 test('forgets values that change nothing', () => {

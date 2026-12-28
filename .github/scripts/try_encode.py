@@ -29,6 +29,12 @@ FILTERS = [
     "clip = core.cas.CAS(clip, sharpness=0.5)",
 ]
 
+OPTIONS = ["--speed", "7", "--zones", "0,11,q=60/12,23,b=0.5"]
+ONE_PASS = [["--quantizer", "120", *OPTIONS]]
+TWO_PASSES = [
+    ["--pass", number, "--stats", "passes.txt", "--bitrate", "500", *OPTIONS] for number in "12"
+]
+
 
 def main(encode, home):
     folder = Path(tempfile.mkdtemp())
@@ -45,7 +51,7 @@ def main(encode, home):
             "script": SCRIPT.format(source=str(source), filters="\n".join(FILTERS)),
             "keep": [[12, 35]],
             "encoder": "av1",
-            "passes": [["--quantizer", "120", "--speed", "7"]],
+            "passes": TWO_PASSES if is_mp4 else ONE_PASS,
             "tracks": [{"index": 1, "action": "opus", "kbps": 96}],
             "container": {"isMp4": is_mp4},
         }

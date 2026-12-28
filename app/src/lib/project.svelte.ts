@@ -4,10 +4,11 @@ import {
   type Container,
   type Track,
   containerJob,
+  keepLanguages,
   newContainer,
   newTrack,
 } from './container.ts';
-import { type Values, passes } from './encoders.ts';
+import { type Values, type Zone, passes, zoneOptions } from './encoders.ts';
 import {
   type Category,
   type Crop,
@@ -21,11 +22,8 @@ import type { FilterChoice, Template } from './presets.ts';
 
 /** Some frames in a row. Those of cuts stay in the video, zones have their own
     quality. */
-export interface Part {
+export interface Part extends Zone {
   id: number;
-  first: number;
-  last: number;
-  quality?: number;
 }
 
 export type Lane = 'cuts' | 'zones';
@@ -74,6 +72,7 @@ export class Project {
     this.values = { ...template.values };
     this.profile = null;
     this.container.isMp4 = template.isMp4;
+    keepLanguages(this.file, this.tracks, template.languages ?? {});
   }
 
   get last() {
@@ -106,6 +105,21 @@ export class Project {
   kept = $derived.by(() => {
     const kept = this.cuts.reduce((sum, { first, last }) => sum + last - first + 1, 0);
     return kept || this.file.video.frames;
+  });
+
+  /** The options for each time that the encoder runs. */
+  passes = $derived.by(() => {
+    const zones = this.encoder === 'av1' ? zoneOptions(this.zones, this.#parts.keep) : [];
+    return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
+  });
+
+  /** Kilobits per second of the sound, or null if that is only known at the end. */
+  soundRate = $derived.by(() => {
+    const sounds = this.tracks.filter(
+      ({ isKept }, place) => isKept && this.file.tracks[place].kind === 'audio',
+    );
+    if (sounds.some(({ action }) => action !== 'Opus')) return null;
+    return sounds.reduce((sum, { kbps }) => sum + kbps, 0);
   });
 
   isUsing(category: Category): boolean {
@@ -181,7 +195,7 @@ export class Project {
       script: this.script,
       keep: this.#parts.keep,
       encoder: this.encoder,
-      passes: passes(this.encoder, this.values),
+      passes: this.passes,
       ...containerJob(file, $state.snapshot(this.container), $state.snapshot(this.tracks)),
     };
   }

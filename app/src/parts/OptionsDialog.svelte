@@ -7,7 +7,6 @@
     defaultOf,
     isChanged,
     isVisible,
-    passes,
     withValue,
   } from '../lib/encoders.ts';
   import type { Project } from '../lib/project.svelte.ts';
@@ -42,7 +41,7 @@
   const command = $derived.by(() => {
     const program = encoder === 'av1' ? 'av1enc' : encoder;
     const quote = (word: string) => (/[\s(]/.test(word) ? `"${word}"` : word);
-    return passes(encoder, project.values)
+    return project.passes
       .map((options) => [program, ...options].map(quote).join(' '))
       .join('\n');
   });

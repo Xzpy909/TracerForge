@@ -52,7 +52,8 @@
   const stats = $derived.by((): [string, string][] => {
     if (!job) return [];
     const { frames, allFrames, speed, frameRate, bytes, seconds, phase } = job;
-    const isKnown = frames > 0;
+    // A first pass may write no video.
+    const isKnown = frames > 0 && bytes > 0;
     const length = frames / frameRate;
     const rate = isKnown ? `${Math.round((bytes * 8) / length / 1000)} kb/s` : '–';
     const guess = (bytes / frames) * allFrames;

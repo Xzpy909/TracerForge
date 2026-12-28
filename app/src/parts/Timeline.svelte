@@ -44,10 +44,26 @@
     project.goto(project.frame + count);
   }
 
+  const usualQuality = () => Number(valueOf('av1', project.values, findOption('av1', 'quant')));
+
   function mark(side: 'first' | 'last') {
-    const quality = Number(valueOf('av1', project.values, findOption('av1', 'quant')));
-    app.selected = project.mark(lane, side, quality);
+    app.selected = project.mark(lane, side, usualQuality());
   }
+
+  /** Gives a zone a quality of its own, or more or less data. */
+  function setKind(zone: Part, isShare: boolean) {
+    zone.quality = isShare ? undefined : usualQuality();
+    zone.share = isShare ? 150 : undefined;
+  }
+
+  function setZone(zone: Part, input: HTMLInputElement) {
+    const typed = Math.max(1, Math.round(input.valueAsNumber) || 1);
+    if (zone.share === undefined) zone.quality = Math.min(255, typed);
+    else zone.share = Math.min(10000, typed);
+    input.value = String(zone.share ?? zone.quality);
+  }
+
+  const zoneText = ({ quality, share }: Part) => (share === undefined ? (quality ?? '') : `${share}%`);
 
   function remove() {
     if (app.selected !== null) project.removePart(app.selected);
@@ -149,7 +165,7 @@
             app.lane = lane;
           }}
         >
-          <span class="mono">{part.quality ?? ''}</span>
+          <span class="mono">{zoneText(part)}</span>
           <i style:left="-6px" role="presentation" onpointerdown={(event) => drag(event, lane, part, 'first')}></i>
           <i style:right="-6px" role="presentation" onpointerdown={(event) => drag(event, lane, part, 'last')}></i>
         </div>
@@ -203,7 +219,7 @@
         </button>
         <button
           aria-pressed={lane === 'zones'}
-          title="Own quality for a part. Not in av1-tracer yet"
+          title="Better or worse quality for these parts"
           onclick={() => (app.lane = 'zones')}
         >
           Zone
@@ -218,25 +234,32 @@
     </button>
     <span class="grow"></span>
     {#if picked}
-      <span class="mono">{clock((picked.last - picked.first + 1) / project.fps)}</span>
-      {#if picked.quality !== undefined}
-        <label title="Zones are not in av1-tracer yet">
-          Quality
-          <input
-            class="mono"
-            type="number"
-            min="1"
-            max="255"
-            value={picked.quality}
-            onchange={(event) => {
-              const typed = event.currentTarget.valueAsNumber || 1;
-              picked.quality = Math.min(255, Math.max(1, Math.round(typed)));
-              event.currentTarget.value = String(picked.quality);
-            }}
-          />
-        </label>
-      {/if}
-      <button class="quiet icon" title="Delete (Del)" onclick={remove}><Icon name="trash" /></button>
+      <div class="picked-tools">
+        <span class="mono">{clock((picked.last - picked.first + 1) / project.fps)}</span>
+        {#if picked.quality !== undefined || picked.share !== undefined}
+          <div class="zone">
+            <select
+              aria-label="What the zone changes"
+              title="Quality: a quantizer for this part. Data %: about how much data it gets, compared with no zone"
+              value={picked.share === undefined ? 'quality' : 'share'}
+              onchange={(event) => setKind(picked, event.currentTarget.value === 'share')}
+            >
+              <option value="quality">Quality</option>
+              <option value="share">Data %</option>
+            </select>
+            <input
+              class="mono"
+              type="number"
+              aria-label="Value of the zone"
+              min="1"
+              max={picked.share === undefined ? 255 : 10000}
+              value={picked.share ?? picked.quality}
+              onchange={(event) => setZone(picked, event.currentTarget)}
+            />
+          </div>
+        {/if}
+        <button class="quiet icon" title="Delete (Del)" onclick={remove}><Icon name="trash" /></button>
+      </div>
     {/if}
   </div>
 </section>
@@ -351,8 +374,8 @@
   }
 
   .frame {
-    width: 74px;
-    margin: 0 6px;
+    width: 66px;
+    margin: 0 4px;
   }
 
   .chapter {
@@ -362,19 +385,29 @@
   }
 
   .segments {
-    margin: 0 4px 0 10px;
+    margin: 0 4px 0 6px;
   }
 
-  label {
+  .picked-tools {
     display: flex;
     align-items: center;
-    margin-left: 8px;
-    color: var(--violet);
-    gap: 6px;
+    gap: 4px;
   }
 
-  label input {
-    width: 52px;
-    color: #e6e6e6;
+  .zone {
+    display: flex;
+    margin-left: 4px;
+    gap: 4px;
+  }
+
+  .zone select {
+    width: 80px;
+    padding-right: 18px;
+    background-position: right 4px center;
+    color: var(--violet);
+  }
+
+  .zone input {
+    width: 50px;
   }
 </style>

@@ -45,7 +45,7 @@
       enter(depth, place, item);
       return;
     }
-    app.menu = null;
+    if (!item.staysOpen) app.menu = null;
     item.run?.();
   }
 </script>

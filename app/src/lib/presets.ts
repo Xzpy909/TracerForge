@@ -1,5 +1,6 @@
 /* What the program offers at the first start. All of it can be changed. */
 import type { EncoderId } from './api.ts';
+import type { Languages } from './container.ts';
 import type { Values } from './encoders.ts';
 
 /** An entry in a menu that people can edit. */
@@ -30,6 +31,7 @@ export interface Template extends Entry {
   encoder: EncoderId;
   values: Values;
   isMp4: boolean;
+  languages?: Languages;
 }
 
 const sorted = (values: object) => JSON.stringify(Object.entries(values).sort());
@@ -52,6 +54,7 @@ export function firstProfiles(): Profile[] {
     ['AV1', 'Anime', 'av1', { quant: 90, grain: 10 }],
     ['AV1', 'Grainy anime', 'av1', { quant: 90, grain: 50 }],
     ['AV1', 'Archival', 'av1', { quant: 40, speed: 1 }],
+    ['AV1', 'Two pass', 'av1', { mode: 1 }],
     ['AV1', 'Quick test', 'av1', { speed: 6 }],
     ['x265', 'Default', 'x265', {}],
     ['x265', 'Animation', 'x265', { quant: 18, preset: 6, tune: 6 }],

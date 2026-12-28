@@ -4,12 +4,15 @@
     label,
     value,
     range,
+    slider = range,
     hasSlider = true,
     onchange,
   }: {
     label: string;
     value: number;
     range?: number[];
+    /** What the slider covers, if not the whole range. */
+    slider?: number[];
     hasSlider?: boolean;
     onchange: (value: number) => void;
   } = $props();
@@ -30,9 +33,9 @@
     <input
       type="range"
       aria-label={label}
-      min={low}
-      max={high}
-      {step}
+      min={slider?.[0]}
+      max={slider?.[1]}
+      step={slider?.[2]}
       {value}
       oninput={(event) => onchange(event.currentTarget.valueAsNumber)}
     />
