@@ -269,7 +269,8 @@ impl<W: Write + Seek> MkvWriter<W> {
         if needs_group {
             put_master(&mut cluster.data, 0xa0, |out| {
                 put_bytes(out, 0xa1, &block);
-                if is_subtitle {
+                // Without one, subtitles last until the next ones.
+                if is_subtitle && sample.duration > 0 {
                     put_number(out, 0x9b, milliseconds(sample.duration).max(1) as u64);
                 }
                 if sample.trim_end > 0 {

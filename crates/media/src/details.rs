@@ -124,6 +124,7 @@ impl Source {
                     ..Details::default()
                 })
             }
+            Reader::Other(_) => Ok(Details::default()),
         }
     }
 

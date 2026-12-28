@@ -14,6 +14,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "audio-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#2955aa1ff90c09daf2258bc50393383361dc6746"
+
+[[package]]
 name = "av1-tracer"
 version = "0.2.0"
 source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#27fda0cba38f69a2758c37759e9a42513a38d0a1"
@@ -322,6 +327,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "subtitle-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/subtitle-tracer?branch=main#6c314b702c8742a3bba498a6af6979e15b52c86d"
+
+[[package]]
 name = "syn"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -377,6 +387,7 @@ dependencies = [
  "opus-tracer",
  "serde",
  "serde_json",
+ "subtitle-tracer",
  "tracerforge-media",
  "tracerforge-shared",
 ]
@@ -386,6 +397,7 @@ name = "tracerforge-media"
 version = "0.1.0"
 dependencies = [
  "aac-tracer",
+ "audio-tracer",
  "av1-tracer",
  "flac-tracer",
  "mkv-tracer",
@@ -393,6 +405,9 @@ dependencies = [
  "opus-tracer",
  "r264-tracer",
  "r265-tracer",
+ "subtitle-tracer",
+ "video-container-tracer",
+ "video-tracer",
  "vpx-tracer",
 ]
 
@@ -434,6 +449,16 @@ name = "vapoursynth4-sys"
 version = "0.5.0+R80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2b9921fc19cf29ed4efba23c4d3525e98f27ae595a3f2a56493aecb1e9ee121"
+
+[[package]]
+name = "video-container-tracer"
+version = "1.0.0"
+source = "git+https://github.com/Xzpy909/video-container-tracer?branch=main#df0ff618b19a4a75360bef1eede6dcc328df1412"
+
+[[package]]
+name = "video-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/video-tracer?branch=main#2def7700a10f40a0e67c35ee5650ad5706583998"
 
 [[package]]
 name = "vpx-tracer"

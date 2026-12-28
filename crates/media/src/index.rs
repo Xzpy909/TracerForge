@@ -259,6 +259,9 @@ pub struct Seeker {
     position: Option<usize>,
     /// The number of the last picture that came out since the last jump.
     last: Option<usize>,
+    /// The number of the picture where decoding started. What is shown before it
+    /// but comes after it in the file lacks what it was predicted from.
+    first_whole: usize,
     is_at_end: bool,
 }
 
@@ -285,6 +288,7 @@ impl Seeker {
             first: HashMap::new(),
             position: None,
             last: None,
+            first_whole: 0,
             is_at_end: false,
         })
     }
@@ -331,6 +335,9 @@ impl Seeker {
                     let this = known.unwrap_or_else(|| self.last.map_or(0, |last| last + 1));
                     let picture = Arc::new(picture);
                     self.last = Some(this);
+                    if this < self.first_whole {
+                        continue;
+                    }
                     self.pictures.push_back((this, picture.clone()));
                     if this < NEAR {
                         self.first.insert(this, picture.clone());
@@ -380,6 +387,7 @@ impl Seeker {
         self.source.seek(time).map_err(failed)?;
         self.decoder.reset();
         self.last = None;
+        self.first_whole = self.numbers.get(&time).copied().unwrap_or(0);
         self.position = Some(0);
         self.is_at_end = false;
         Ok(())

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { type Track, languages } from '../lib/container.ts';
+  import { type Track, languages, trackKey } from '../lib/container.ts';
   import { baseName, fileSize } from '../lib/format.ts';
   import type { Project } from '../lib/project.svelte.ts';
   import Dialog from './Dialog.svelte';
@@ -37,7 +37,7 @@
   }
 </script>
 
-{#snippet trackRows(track: Track, isAudio: boolean)}
+{#snippet trackRows(track: Track)}
   <div class="row"><span>Name</span><input type="text" bind:value={track.name} /></div>
   <div class="row">
     <span>Language</span>
@@ -49,12 +49,10 @@
   </div>
   <div class="row"><span>Default</span><input type="checkbox" bind:checked={track.isDefault} /></div>
   <div class="row"><span>Forced</span><input type="checkbox" bind:checked={track.isForced} /></div>
-  {#if isAudio}
-    <div class="row">
-      <span>Delay, ms</span>
-      <input class="mono number" type="number" step="10" bind:value={track.delay} />
-    </div>
-  {/if}
+  <div class="row">
+    <span>Delay, ms</span>
+    <input class="mono number" type="number" step="10" bind:value={track.delay} />
+  </div>
 {/snippet}
 
 <Dialog title="Container" note={baseName(project.targetFile)} width="820px" height="560px">
@@ -141,12 +139,12 @@
         {/each}
         <button class="add" onclick={() => container.tags.push(['', ''])}>Add tag</button>
       {:else}
-        {#each tracks as { info, track } (info.index)}
+        {#each tracks as { info, track } (trackKey(info))}
           <h2>
             {track.name || (info.kind === 'audio' ? 'Audio' : 'Subtitle')}
             <span class="mono muted">{track.action === 'Copy' ? info.codec : track.action}</span>
           </h2>
-          {@render trackRows(track, info.kind === 'audio')}
+          {@render trackRows(track)}
         {:else}
           <p class="muted">
             {tab === 'Audio' ? 'No audio in the output.' : 'No subtitles in the output.'}

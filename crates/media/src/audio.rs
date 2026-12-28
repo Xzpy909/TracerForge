@@ -1,9 +1,9 @@
 //! One adapter for each sound tracer.
 
-use crate::{Codec, PcmFormat, Speaker, Stream, Trouble, TroubleKind, guard, obstacle};
+use crate::{Codec, PcmFormat, SoundCodec, Speaker, Stream, Trouble, TroubleKind, guard, obstacle};
 
 /// Decoded sound.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sound {
     pub sample_rate: u32,
     /// Where each channel belongs.
@@ -36,6 +36,18 @@ enum Adapter {
         format: PcmFormat,
         sample_rate: u32,
         speakers: Vec<Speaker>,
+    },
+    Ac3(Box<audio_tracer::ac3::Decoder>),
+    Alac(Box<audio_tracer::alac::Decoder>),
+    Dts(Box<audio_tracer::dts::Decoder>),
+    Mp1(Box<audio_tracer::mp1::Decoder>),
+    Mp2(Box<audio_tracer::mp2::Decoder>),
+    TrueHd(Box<audio_tracer::truehd::Decoder>),
+    Vorbis(Box<audio_tracer::vorbis::Decoder>),
+    Wma {
+        decoder: Box<audio_tracer::wma::Decoder>,
+        /// How many samples of the start are still to be thrown away.
+        surplus: usize,
     },
 }
 
@@ -71,6 +83,24 @@ impl AudioDecoder {
         result
     }
 
+    /// Gives what is left after the last packet.
+    pub fn finish(&mut self) -> Option<Sound> {
+        let Adapter::Wma { decoder, surplus } = &mut self.adapter else {
+            return None;
+        };
+        guard(|| joined(decoder.finish(), surplus)).ok()
+    }
+
+    /// How much later than its packet the sound can come out, in nanoseconds.
+    /// The times of packets are only roughly those of the sound then.
+    pub fn slack(&self) -> i64 {
+        match self.adapter {
+            Adapter::Wma { .. } => 1_000_000_000,
+            Adapter::Vorbis(_) => 200_000_000,
+            _ => 0,
+        }
+    }
+
     /// Prepares for a packet from somewhere else in the file.
     pub fn reset(&mut self) {
         if let Ok(adapter) = guard(|| new_adapter(&self.stream)) {
@@ -89,6 +119,51 @@ fn trouble_aac(error: aac_tracer::DecodeError) -> Trouble {
 
 fn trouble_opus(error: opus_tracer::Error) -> Trouble {
     Trouble::new(TroubleKind::Damaged, error)
+}
+
+fn trouble_sound(error: audio_tracer::DecodeError) -> Trouble {
+    let kind = match error {
+        audio_tracer::DecodeError::Unsupported(_) => TroubleKind::Unsupported,
+        _ => TroubleKind::Damaged,
+    };
+    Trouble::new(kind, error)
+}
+
+fn sound(frame: audio_tracer::Frame) -> Sound {
+    Sound {
+        sample_rate: frame.sample_rate(),
+        speakers: frame.speakers().iter().map(|&s| s.into()).collect(),
+        samples: frame.to_interleaved(),
+    }
+}
+
+/// Puts the frames of a packet together, without a surplus at the start.
+/// Damaged ones are left out, unless there is nothing else.
+fn joined(
+    frames: Vec<Result<audio_tracer::Frame, audio_tracer::DecodeError>>,
+    surplus: &mut usize,
+) -> Result<Sound, Trouble> {
+    let mut all: Option<Sound> = None;
+    let mut trouble = None;
+    for frame in frames {
+        match frame {
+            Ok(frame) => {
+                let next = sound(frame);
+                match &mut all {
+                    Some(all) => all.samples.extend(next.samples),
+                    None => all = Some(next),
+                }
+            }
+            Err(error) => trouble = Some(trouble_sound(error)),
+        }
+    }
+    let Some(mut all) = all else {
+        return trouble.map_or(Ok(Sound::default()), Err);
+    };
+    let count = all.len().min(*surplus);
+    all.samples.drain(..count * all.speakers.len());
+    *surplus -= count;
+    Ok(all)
 }
 
 /// Opus always decodes to this rate here.
@@ -151,6 +226,37 @@ fn new_adapter(stream: &Stream) -> Result<Adapter, Trouble> {
                 format,
                 sample_rate: audio.sample_rate,
                 speakers: Speaker::of_wave(audio.channels as usize),
+            })
+        }
+        Codec::Sound(codec) => {
+            use audio_tracer::{ac3, alac, dts, mp1, mp2, truehd, vorbis, wma};
+            Ok(match codec {
+                SoundCodec::Ac3 => {
+                    let mut decoder = ac3::Decoder::new();
+                    // Quiet parts stay quiet and loud ones loud.
+                    decoder.set_compression(false);
+                    Adapter::Ac3(Box::new(decoder))
+                }
+                SoundCodec::Alac => {
+                    let decoder = alac::Decoder::new(config.ok_or_else(missing)?);
+                    Adapter::Alac(Box::new(decoder.map_err(trouble_sound)?))
+                }
+                SoundCodec::Dts => Adapter::Dts(Box::new(dts::Decoder::new())),
+                SoundCodec::Mp1 => Adapter::Mp1(Box::new(mp1::Decoder::new())),
+                SoundCodec::Mp2 => Adapter::Mp2(Box::new(mp2::Decoder::new())),
+                SoundCodec::TrueHd => Adapter::TrueHd(Box::new(truehd::Decoder::new())),
+                SoundCodec::Vorbis => {
+                    let decoder = vorbis::Decoder::from_container(config.ok_or_else(missing)?);
+                    Adapter::Vorbis(Box::new(decoder.map_err(trouble_sound)?))
+                }
+                SoundCodec::Wma => {
+                    let decoder = wma::Decoder::new(config.ok_or_else(missing)?);
+                    let decoder = decoder.map_err(trouble_sound)?;
+                    Adapter::Wma {
+                        surplus: decoder.delay(),
+                        decoder: Box::new(decoder),
+                    }
+                }
             })
         }
         _ => Err(Trouble::new(TroubleKind::NoTracer, "this is not sound")),
@@ -245,6 +351,14 @@ impl Adapter {
                 samples: read_pcm(data, *format, speakers.len()),
                 speakers: speakers.clone(),
             }),
+            Adapter::Ac3(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Alac(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Dts(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Mp1(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Mp2(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::TrueHd(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Vorbis(decoder) => decoder.decode(data).map(sound).map_err(trouble_sound),
+            Adapter::Wma { decoder, surplus } => joined(decoder.decode(data), surplus),
         }
     }
 }

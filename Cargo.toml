@@ -12,6 +12,7 @@ edition = "2024"
 # The tracers. Cargo.lock says which commit of each is built. The window writes these
 # lines when it updates them (crates/shared/src/update.rs), so each stays on one line.
 aac-tracer = { git = "https://github.com/Xzpy909/aac-tracer", branch = "main" }
+audio-tracer = { git = "https://github.com/Xzpy909/audio-tracer", branch = "main" }
 av1-tracer = { git = "https://github.com/Xzpy909/av1-tracer", branch = "main" }
 flac-tracer = { git = "https://github.com/Xzpy909/flac-tracer", branch = "main" }
 mkv-tracer = { git = "https://github.com/Xzpy909/mkv-tracer", branch = "main" }
@@ -19,6 +20,9 @@ mp4-tracer = { git = "https://github.com/Xzpy909/mp4-tracer", branch = "main" }
 opus-tracer = { git = "https://github.com/Xzpy909/opus-tracer", branch = "main" }
 r264-tracer = { git = "https://github.com/Xzpy909/r264-tracer", branch = "main" }
 r265-tracer = { git = "https://github.com/Xzpy909/r265-tracer", branch = "main" }
+subtitle-tracer = { git = "https://github.com/Xzpy909/subtitle-tracer", branch = "main" }
+video-container-tracer = { git = "https://github.com/Xzpy909/video-container-tracer", branch = "main" }
+video-tracer = { git = "https://github.com/Xzpy909/video-tracer", branch = "main" }
 vpx-tracer = { git = "https://github.com/Xzpy909/vpx-tracer", branch = "main" }
 
 # The parts of dovi_tool and hdr10plus_tool that know the formats.

@@ -3,6 +3,8 @@
 //! - `tracers versions` prints a JSON object with the version of each tracer.
 //! - `tracers describe FILE` prints lines with [`Reading`]. The last one has the
 //!   description or the error.
+//! - `tracers subtitles FILE` does the same for the tracks of a file with
+//!   subtitles.
 //! - `tracers run` reads a line with an [`Order`], then lines with `pause`, `resume`
 //!   and `cancel`. If its input ends, it cancels too. It prints lines with [`News`],
 //!   and the pixels of a picture right after the line that announces it.
@@ -101,13 +103,23 @@ pub fn versions(tools: &Tools) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Describes a file for the window. `progress` gets the part that is done.
-pub fn describe(
+pub fn describe(tools: &Tools, path: &Path, progress: impl FnMut(f64)) -> Result<Value, String> {
+    ask(tools, "describe", path, progress)
+}
+
+/// Describes the tracks of a file with subtitles.
+pub fn describe_subtitles(tools: &Tools, path: &Path) -> Result<Value, String> {
+    ask(tools, "subtitles", path, |_| {})
+}
+
+fn ask(
     tools: &Tools,
+    what: &str,
     path: &Path,
     mut progress: impl FnMut(f64),
 ) -> Result<Value, String> {
     let path = path.to_str().ok_or("The name of the file is not text.")?;
-    let mut running = start(tools, &["describe", path], Stdio::null())?;
+    let mut running = start(tools, &[what, path], Stdio::null())?;
     let complaints = complaints(&mut running);
     let output = running.0.stdout.take().expect("it was asked for");
     for line in BufReader::new(output).lines() {

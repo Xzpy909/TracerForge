@@ -45,6 +45,28 @@ impl From<aac_tracer::Speaker> for Speaker {
     }
 }
 
+impl From<audio_tracer::Speaker> for Speaker {
+    fn from(speaker: audio_tracer::Speaker) -> Speaker {
+        use audio_tracer::Speaker as Sound;
+        match speaker {
+            Sound::FrontLeft => FrontLeft,
+            Sound::FrontRight => FrontRight,
+            Sound::FrontCenter => FrontCenter,
+            Sound::LowFrequency => LowFrequency,
+            Sound::BackLeft => BackLeft,
+            Sound::BackRight => BackRight,
+            Sound::FrontLeftOfCenter => FrontLeftOfCenter,
+            Sound::FrontRightOfCenter => FrontRightOfCenter,
+            Sound::BackCenter => BackCenter,
+            Sound::SideLeft => SideLeft,
+            Sound::SideRight => SideRight,
+            Sound::TopFrontLeft => TopFrontLeft,
+            Sound::TopFrontRight => TopFrontRight,
+            _ => Unknown,
+        }
+    }
+}
+
 impl Speaker {
     /// The order of channels in WAV files and for the sound card.
     pub fn of_wave(channels: usize) -> Vec<Speaker> {
@@ -61,6 +83,15 @@ impl Speaker {
                 LowFrequency,
                 BackLeft,
                 BackRight,
+            ],
+            7 => vec![
+                FrontLeft,
+                FrontRight,
+                FrontCenter,
+                LowFrequency,
+                BackCenter,
+                SideLeft,
+                SideRight,
             ],
             8 => {
                 let mut speakers = Speaker::of_wave(6);
