@@ -5,8 +5,8 @@ version, and `latest.json.sig`, its signature. Only updates that are signed with
 
 ## Once: the signing key
 
-The public half goes into `public-key.txt`, and the secret half is only with the owner. As long as that
-file is empty, TracerForge does not look for updates, and no release can be made. This is how to make a key,
+The public half is in `public-key.txt`, and the secret half is only with the owner. If that file were
+empty, TracerForge would not look for updates, and no release could be made. This is how to make a key,
 for example in Git Bash, in a folder outside of the repository:
 
 ```sh
