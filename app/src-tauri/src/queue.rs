@@ -4,8 +4,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use serde::Serialize;
-use tracerforge_engine::job::{self, Control, Job, Phase, Status};
-use tracerforge_engine::tools::Tools;
+use tracerforge_shared::job::{Control, Job, Phase, Status};
+use tracerforge_shared::program;
+use tracerforge_shared::tools::Tools;
 
 /// All jobs, in their order.
 #[derive(Default)]
@@ -58,7 +59,7 @@ impl Queue {
         thread::spawn(move || {
             loop {
                 let (job, tools, control) = worker.next();
-                job::run(&job, &tools, &control);
+                program::run(&job, &tools, &control);
             }
         });
         queue
@@ -100,6 +101,24 @@ impl Queue {
         });
         self.changed.notify_all();
         id
+    }
+
+    /// Gives the jobs that have not started the new tracers. A program that the
+    /// user chose stays.
+    pub fn replace(&self, old: &Tools, new: &Tools) {
+        let mut list = self.list();
+        let is_new = |entry: &&mut Entry| entry.control.status().phase == Phase::Waiting;
+        for Entry { tools, .. } in list.entries.iter_mut().filter(is_new) {
+            for (used, old, new) in [
+                (&mut tools.source, &old.source, &new.source),
+                (&mut tools.tracers, &old.tracers, &new.tracers),
+                (&mut tools.av1enc, &old.av1enc, &new.av1enc),
+            ] {
+                if used == old {
+                    used.clone_from(new);
+                }
+            }
+        }
     }
 
     /// Goes on with the jobs, or pauses.

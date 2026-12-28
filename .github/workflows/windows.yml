@@ -25,6 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            app/src-tauri
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -47,20 +51,24 @@ jobs:
 
       - name: Program
         run: |
-          cargo build --profile fast -p tracerforge-source -p tracerforge-engine --lib --examples
-          cargo build --profile fast -p tracerforge --features custom-protocol
+          cargo build --profile fast --workspace --lib --bins --examples
+          cargo build --profile fast --manifest-path app/src-tauri/Cargo.toml --features custom-protocol
 
       - name: av1enc
         run: |
-          rev=$(sed -n 's/^av1-tracer = .*rev = "\(.*\)".*/\1/p' Cargo.toml)
+          rev=$(sed -n 's/^source = .*av1-tracer?branch=main#\([0-9a-f]*\).*/\1/p' Cargo.lock)
           cargo install --git https://github.com/Xzpy909/av1-tracer --rev "$rev" --example av1enc --root av1enc
 
       - name: Folder
         run: |
           mkdir -p TracerForge/tools TracerForge/python
-          cp target/fast/TracerForge.exe README.md THIRD-PARTY.md TracerForge/
-          cp target/fast/tracerforge_source.dll av1enc/bin/av1enc.exe TracerForge/tools/
+          cp app/src-tauri/target/fast/TracerForge.exe README.md THIRD-PARTY.md TracerForge/
+          cp target/fast/tracers.exe target/fast/tracerforge_source.dll av1enc/bin/av1enc.exe TracerForge/tools/
           cp -r filters TracerForge/
+          # The code of what contains tracers, for Tools, Update tracers.
+          mkdir TracerForge/source
+          git archive HEAD Cargo.toml Cargo.lock crates | tar -x -C TracerForge/source
+          git rev-parse HEAD > TracerForge/tools/build.txt
           curl -sSfLo python.zip "https://www.python.org/ftp/python/$PYTHON_VERSION/python-$PYTHON_VERSION-embed-amd64.zip"
           7z x -bd -oTracerForge/python python.zip
           printf 'python313.zip\n.\nLib/site-packages\nimport site\n' > TracerForge/python/python313._pth
@@ -70,6 +78,14 @@ jobs:
         run: |
           python -m pip install -q imageio-ffmpeg
           python .github/scripts/try_encode.py target/fast/examples/encode.exe TracerForge
+
+      # With the commits of Cargo.lock, so that this doesn't fail because of new ones.
+      - name: An update of the tracers
+        run: |
+          cp -r TracerForge updated
+          sources=$(sed -n 's/^source = .*Xzpy909\/\(.*\)?branch=main#\([0-9a-f]*\).*/\1=\2/p' Cargo.lock)
+          target/fast/examples/update.exe updated $sources
+          python .github/scripts/try_encode.py target/fast/examples/encode.exe updated
 
       - uses: actions/upload-artifact@v5
         with:

@@ -21,6 +21,7 @@
   import ScriptDialog from './parts/ScriptDialog.svelte';
   import Timeline from './parts/Timeline.svelte';
   import TopBar from './parts/TopBar.svelte';
+  import TracersDialog from './parts/TracersDialog.svelte';
   import Tracks from './parts/Tracks.svelte';
 
   const project = $derived(app.current);
@@ -137,6 +138,8 @@
 
 {#if app.dialog?.name === 'programs'}
   <ProgramsDialog />
+{:else if app.dialog?.name === 'tracers'}
+  <TracersDialog />
 {:else if app.dialog?.name === 'entries'}
   <EntriesDialog list={app.dialog.list} />
 {:else if app.dialog && project}

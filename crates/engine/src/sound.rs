@@ -255,7 +255,7 @@ enum Kind {
     },
     Flac {
         /// Gone after the end.
-        writer: Option<FlacWriter<Frames>>,
+        writer: Option<Box<FlacWriter<Frames>>>,
         frames: Frames,
         bits: u32,
     },
@@ -314,22 +314,16 @@ impl Encoder {
         };
         let (kind, track) = match target {
             Target::Opus(kilobits) => {
-                let options = EncoderOptions {
-                    bitrate: Bitrate::Bits(kilobits * 1000),
-                    ..EncoderOptions::default()
-                };
+                let mut options = EncoderOptions::default();
+                options.bitrate = Bitrate::Bits(kilobits * 1000);
                 let layout = ChannelLayout::Surround;
                 let encoder =
                     MultistreamEncoder::new(rate, channels, layout, Application::Audio, options);
                 let encoder = encoder.map_err(|error| error.to_string())?;
                 let pre_skip = encoder.lookahead() as u16;
-                let head = OpusHead {
-                    pre_skip,
-                    input_sample_rate: sound.sample_rate,
-                    output_gain: 0,
-                    mapping_family: if channels > 2 { 1 } else { 0 },
-                    mapping: encoder.mapping().clone(),
-                };
+                let family = if channels > 2 { 1 } else { 0 };
+                let mut head = OpusHead::new(family, encoder.mapping().clone(), pre_skip);
+                head.input_sample_rate = sound.sample_rate;
                 let track = Track {
                     config: Some(head.to_bytes()),
                     delay: i64::from(pre_skip) * SECOND / i64::from(rate),
@@ -356,7 +350,7 @@ impl Encoder {
                     ..Track::new("A_FLAC", look(Some(bits)))
                 };
                 let kind = Kind::Flac {
-                    writer: Some(writer),
+                    writer: Some(Box::new(writer)),
                     frames,
                     bits,
                 };

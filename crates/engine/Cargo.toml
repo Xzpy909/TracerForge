@@ -1,9 +1,13 @@
 [package]
 name = "tracerforge-engine"
-description = "Everything TracerForge does, without a window"
+description = "The program that does all work with the tracers"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[[bin]]
+name = "tracers"
+path = "src/main.rs"
 
 [dependencies]
 av1-tracer.workspace = true
@@ -15,6 +19,11 @@ opus-tracer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracerforge-media.workspace = true
+tracerforge-shared.workspace = true
 
 [dev-dependencies]
 mkv-tracer.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+tracerforge-shared.workspace = true

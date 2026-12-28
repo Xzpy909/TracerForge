@@ -1,0 +1,10 @@
+[package]
+name = "tracerforge-shared"
+description = "What the window and the program with the tracers have in common. It has no tracers in it"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

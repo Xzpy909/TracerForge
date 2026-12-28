@@ -21,6 +21,7 @@ encoding to AV1. x264 and x265 are used as separate programs.
   Videos that phones store on their side are always shown upright.
 - Templates can remember which languages to keep in new files.
 - Runs jobs one after the other and shows what the encoder says.
+- Updates the tracers from their main branches, see below.
 
 ## Windows
 
@@ -28,12 +29,28 @@ Every run of the *Windows* workflow has a folder with all that is needed, under
 *Artifacts*. Start `TracerForge.exe`. x264 and x265 are not part of it: choose
 your own under *Tools, Programs*.
 
+## Updating the tracers
+
+*Tools, Update tracers* shows which version of each tracer is in use, and which one an
+update would get. *Update* builds those and switches to them without a restart. A job
+that runs keeps the versions that it started with. This needs [Rust](https://rustup.rs)
+with the MSVC build tools, and the first time takes a few minutes.
+
+The source of a tracer can be a branch (`main`), a commit (`5b92098`), or a folder on
+this computer. If a tracer has changed so much that TracerForge has to change too, the
+update stops with the message of the compiler, and everything stays as it was.
+
+All tracers are in three programs that the window starts: `tracers`, the VapourSynth
+plugin and `av1enc`. An update puts them into the folder `builds`. It does not update
+the window, the filters, x264 or x265.
+
 ## Parts
 
 | Folder | What it is |
 | --- | --- |
 | `app` | The window: Svelte pages, and in `src-tauri` the Rust side |
-| `crates/engine` | Jobs: runs the encoder, converts sound, writes MKV and MP4 |
+| `crates/engine` | The program `tracers`. It describes files and does jobs: runs the encoder, converts sound, writes MKV and MP4 |
+| `crates/shared` | What the window and `tracers` share, and the updater. It has no tracers in it |
 | `crates/media` | Reads and decodes with the tracers |
 | `crates/source` | The VapourSynth plugin `core.tracer.Source` |
 | `filters` | The filter functions, and the process that runs scripts |
@@ -43,13 +60,14 @@ your own under *Tools, Programs*.
 It needs Rust, Node, and Python 3.12 or newer with the packages in
 `filters/requirements.txt`. The program looks for `filters`, `python` and `tools`
 in the folder `TRACERFORGE_HOME`, or else next to itself. `python` can be a
-virtual environment, and `tools` holds `av1enc` and the built
-`tracerforge_source` library.
+virtual environment, and `tools` holds `av1enc`, and the built `tracers` and
+`tracerforge_source` library. To try the updater, put `Cargo.toml`, `Cargo.lock` and
+`crates` into `source` there.
 
 ```sh
-cargo build --profile fast -p tracerforge-source
+cargo build --profile fast --workspace
 cd app && npm install && npm run tauri dev
 ```
 
-`cargo test --workspace` and `npm test` run the tests. To run a job without the
-window, see `crates/engine/examples/encode.rs`.
+`cargo test --workspace`, in `app/src-tauri` too, and `npm test` run the tests. To run a job without the
+window, see `crates/shared/examples/encode.rs`.

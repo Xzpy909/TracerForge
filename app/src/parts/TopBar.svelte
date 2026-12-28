@@ -31,6 +31,7 @@
 
   const toolItems = (): MenuItem[] => [
     { text: 'Programs', run: () => (app.dialog = { name: 'programs' }) },
+    { text: 'Update tracers', run: () => (app.dialog = { name: 'tracers' }) },
     { text: 'Thumbnail sheet', note: 'Later', isDisabled: true, hasLine: true },
     { text: 'Media info', note: 'Later', isDisabled: true },
     { text: 'Save frame', note: 'Later', isDisabled: true },
