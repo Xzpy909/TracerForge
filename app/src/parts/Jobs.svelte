@@ -5,6 +5,7 @@
   import { plain, styled } from '../lib/terminal.ts';
   import JobCard from './JobCard.svelte';
   import Picture from './Picture.svelte';
+  import UpdateCard from './UpdateCard.svelte';
 
   const { job } = $derived(app);
   const source = $derived(job && app.jobSources.get(job.id));
@@ -94,6 +95,7 @@
         <p class="muted">No jobs yet.</p>
       {/each}
     </div>
+    <UpdateCard />
   </aside>
 
   {#if job}
@@ -166,6 +168,7 @@
   .list {
     display: grid;
     overflow: auto;
+    flex: 1;
     align-content: start;
     padding: 0 8px 8px;
     gap: 7px;

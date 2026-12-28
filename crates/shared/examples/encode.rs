@@ -10,6 +10,7 @@ use tracerforge_shared::job::{Control, Job, Phase};
 use tracerforge_shared::program;
 use tracerforge_shared::tools::Tools;
 use tracerforge_shared::update;
+use tracerforge_shared::update::Places;
 
 fn main() {
     let arguments: Vec<String> = env::args().collect();
@@ -21,7 +22,7 @@ fn main() {
         .expect("the job is right");
     let home = Path::new(home);
     let mut tools = Tools::find(home);
-    if let Some(build) = update::newest(home) {
+    if let Some(build) = update::newest(&Places::in_one(home.to_owned())) {
         tools = tools.with(&build);
     }
     let control = Arc::new(Control::default());

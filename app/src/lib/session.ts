@@ -1,0 +1,54 @@
+/* What comes back after an update: the open files with all that was set for them. */
+import type { EncoderId, FileInfo } from './api.ts';
+import { type Container, type Track, trackKey } from './container.ts';
+import type { Values, Zone } from './encoders.ts';
+import type { Crop } from './filters.ts';
+import type { Hdr } from './hdr.ts';
+import type { FilterChoice } from './presets.ts';
+
+export interface SavedProject {
+  path: string;
+  frame: number;
+  crop: Crop;
+  filters: FilterChoice[];
+  encoder: EncoderId;
+  values: Values;
+  profile: number | null;
+  cuts: Zone[];
+  zones: Zone[];
+  /** The settings of each track, by its key. */
+  tracks: [string, Track][];
+  /** The files that tracks were added from. */
+  added: string[];
+  container: Container;
+  hdr: Hdr;
+  target: string;
+}
+
+export interface Session {
+  page: 'edit' | 'jobs';
+  projects: SavedProject[];
+  /** The path of the file that was shown. */
+  current: string | null;
+  jobSources: [number, { frames: number; fps: number }][];
+}
+
+/** The files that were added to a video, each once. */
+export const addedFiles = (file: FileInfo): string[] => [
+  ...new Set(file.tracks.flatMap((track) => track.file ?? [])),
+];
+
+/** Gives tracks their settings back. An added one without any had been removed. */
+export function restoreTracks(
+  file: FileInfo,
+  tracks: Track[],
+  saved: [string, Track][],
+): { file: FileInfo; tracks: Track[] } {
+  const known = new Map(saved);
+  const pairs = file.tracks.map((info, i) => [info, known.get(trackKey(info)), tracks[i]] as const);
+  const left = pairs.filter(([info, before]) => before || !info.file);
+  return {
+    file: { ...file, tracks: left.map(([info]) => info) },
+    tracks: left.map(([, before, fresh]) => before ?? fresh),
+  };
+}

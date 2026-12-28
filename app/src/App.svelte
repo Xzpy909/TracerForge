@@ -3,6 +3,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { ask } from '@tauri-apps/plugin-dialog';
+  import { installUpdate } from './lib/api.ts';
   import { app, isOver, secondsLeft } from './lib/app.svelte.ts';
   import { ENCODER_NAMES } from './lib/encoders.ts';
   import { clock, duration, frameRate } from './lib/format.ts';
@@ -15,13 +16,14 @@
   import Finish from './parts/Finish.svelte';
   import Jobs from './parts/Jobs.svelte';
   import Menu from './parts/Menu.svelte';
+  import NewsDialog from './parts/NewsDialog.svelte';
   import OptionsDialog from './parts/OptionsDialog.svelte';
   import Preview from './parts/Preview.svelte';
   import ProgramsDialog from './parts/ProgramsDialog.svelte';
   import ScriptDialog from './parts/ScriptDialog.svelte';
   import Timeline from './parts/Timeline.svelte';
   import TopBar from './parts/TopBar.svelte';
-  import TracersDialog from './parts/TracersDialog.svelte';
+  import UpdatesDialog from './parts/UpdatesDialog.svelte';
   import Tracks from './parts/Tracks.svelte';
 
   const project = $derived(app.current);
@@ -39,10 +41,18 @@
         if (payload.type === 'drop') void app.openFiles(payload.paths);
       }),
       getCurrentWindow().onCloseRequested(async (event) => {
-        if (!app.activeJob) return;
-        const question = `${app.activeJob.name} is not finished. Close anyway?`;
-        const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
-        if (!isSure) event.preventDefault();
+        if (app.activeJob) {
+          const question = `${app.activeJob.name} is not finished. Close anyway?`;
+          const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
+          if (!isSure) return event.preventDefault();
+        }
+        if (!app.releases.installsAtEnd) return;
+        try {
+          // This also closes the window.
+          await installUpdate(null);
+        } catch {
+          // Then the next start finds the update again.
+        }
       }),
     ];
     return () => waiting.forEach((listener) => void listener.then((stop) => stop()));
@@ -57,9 +67,15 @@
   });
 
   $effect(() => {
-    const { settings } = app;
+    const { settings, isLoaded } = app;
+    if (!isLoaded) return;
     const timer = setTimeout(() => void app.save(settings), 500);
     return () => clearTimeout(timer);
+  });
+
+  // An update that waits for the jobs starts when the last one is finished.
+  $effect(() => {
+    if (app.releases.isAfterJobs && !app.isBusy) void app.releases.go();
   });
 
   function key(event: KeyboardEvent) {
@@ -138,8 +154,10 @@
 
 {#if app.dialog?.name === 'programs'}
   <ProgramsDialog />
-{:else if app.dialog?.name === 'tracers'}
-  <TracersDialog />
+{:else if app.dialog?.name === 'updates'}
+  <UpdatesDialog />
+{:else if app.dialog?.name === 'news'}
+  <NewsDialog />
 {:else if app.dialog?.name === 'entries'}
   <EntriesDialog list={app.dialog.list} />
 {:else if app.dialog && project}

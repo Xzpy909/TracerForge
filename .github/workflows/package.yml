@@ -1,0 +1,175 @@
+# Makes the installer and tries it, with an update and an encode. If someone starts it by hand for
+# main, it also drafts a release. packaging/update/README.md says more.
+name: Package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/**
+      - docs/releases/**
+      - .github/workflows/package.yml
+      - .github/workflows/windows.yml
+      - app/src-tauri/Cargo.toml
+      - app/src-tauri/src/release.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  # "Windows" has the name of this workflow in its own group, so this one is called differently.
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  folder:
+    uses: ./.github/workflows/windows.yml
+
+  # The program as version 0.0.1, for trying an update. Only this one also takes updates from the
+  # computer that it runs on, with another key.
+  older:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - run: |
+          sed -i '0,/^version = .*/s//version = "0.0.1"/' app/src-tauri/Cargo.toml
+          echo '- The one before the first' > docs/releases/0.0.1.md
+          cargo build --profile fast --manifest-path app/src-tauri/Cargo.toml --features custom-protocol \
+            --config profile.fast.package.tracerforge.debug-assertions=true
+      - uses: actions/upload-artifact@v5
+        with:
+          name: older
+          path: app/src-tauri/target/fast/TracerForge.exe
+
+  installer:
+    needs: [folder, older]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup update stable && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-0.9.3
+      - run: test -x ~/.cargo/bin/cargo-about || cargo install cargo-about@0.9.3 --locked --features cli
+      - uses: actions/download-artifact@v5
+        with:
+          name: TracerForge
+          path: TracerForge
+      - run: packaging/build.sh TracerForge
+      - uses: actions/upload-artifact@v5
+        with:
+          name: installer
+          path: target/package/tracerforge-*-setup.exe
+      - uses: actions/download-artifact@v5
+        with:
+          name: older
+          path: TracerForge
+      - name: What the test needs
+        run: |
+          mkdir -p try/update
+          mv target/package/tracerforge-*-setup.exe try/update/
+          packaging/build.sh TracerForge 0.0.1
+          mv target/package/tracerforge-0.0.1-setup.exe try/
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -n 1)
+          openssl genpkey -algorithm ed25519 -out key.pem
+          openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64 > try/public.txt
+          PUBLIC_KEY=try/public.txt BASE=http://127.0.0.1:8765/ packaging/update/latest.sh "$version" try/update key.pem
+          cp packaging/windows/try.ps1 .github/scripts/try_encode.py try/
+      - uses: actions/upload-artifact@v5
+        with:
+          name: try
+          path: try
+
+  try:
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -q imageio-ffmpeg
+      - uses: actions/download-artifact@v5
+        with:
+          name: try
+          path: C:\try
+      - uses: actions/download-artifact@v5
+        with:
+          name: encode
+          path: C:\try
+      - name: Install, update, encode and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $try = "C:\try"
+          # A user without the rights of an administrator, like most people
+          $password = ConvertTo-SecureString "Tf1!$([guid]::NewGuid())" -AsPlainText -Force
+          $null = New-LocalUser calypso -Password $password
+          Add-LocalGroupMember Users calypso -ErrorAction Ignore
+          $null = icacls $try /grant "calypso:(OI)(CI)F" /T
+          $user = [pscredential]::new("calypso", $password)
+          $command = "/c pwsh -NoProfile -ExecutionPolicy Bypass -File $try\try.ps1 > $try\log.txt 2>&1"
+          $p = Start-Process cmd.exe $command -Credential $user -LoadUserProfile -WorkingDirectory $try -PassThru
+          $null = $p.Handle
+          $ended = $p.WaitForExit(900000)
+          Get-Content $try\log.txt
+          if (-not $ended) { throw "It does not end" }
+          exit $p.ExitCode
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: installer
+          path: dist
+      - name: Sign the update
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_ENV"
+          test -n "$UPDATE_SIGNING_KEY" || { echo "::error::The secret UPDATE_SIGNING_KEY is missing"; exit 1; }
+          umask 077
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          packaging/update/latest.sh "$version" dist "$RUNNER_TEMP/key.pem"
+          rm "$RUNNER_TEMP/key.pem"
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::There is a release or a draft for $version already"
+            exit 1
+          fi
+          # The tag is made when the draft is published.
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "TracerForge $version" \
+            --notes-file "docs/releases/$version.md" dist/*

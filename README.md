@@ -29,31 +29,49 @@ encoding to AV1. x264 and x265 are used as separate programs.
   Videos that phones store on their side are always shown upright.
 - Templates can remember which languages to keep in new files.
 - Runs jobs one after the other and shows what the encoder says.
-- Updates the tracers from their main branches, see below.
+- Updates itself, and its tracers from their main branches, see below.
 
 Films that were stretched from 24 to 30 frames per second with repeated fields cannot be
 turned back yet. QTGMC removes their comb lines, but their movement stays uneven.
 
 ## Windows
 
-Every run of the *Windows* workflow has a folder with all that is needed, under
-*Artifacts*. Start `TracerForge.exe`. x264 and x265 are not part of it: choose
-your own under *Tools, Programs*.
+The installer is on the page of the [newest release](https://github.com/Xzpy909/TracerForge/releases/latest).
+It needs no administrator, and videos keep opening in the same player as before. It is not
+signed with a certificate, so Windows may warn: choose *More info*, *Run anyway*. x264 and
+x265 are not part of it: choose your own under *Tools, Programs*. Uninstalling keeps the
+settings and templates, unless you tick them.
 
-## Updating the tracers
+Every run of the *Windows* workflow also has the newest state as a folder, under
+*Artifacts*. Such a copy does not update itself.
 
-*Tools, Update tracers* shows which version of each tracer is in use, and which one an
-update would get. *Update* builds those and switches to them without a restart. A job
-that runs keeps the versions that it started with. This needs [Rust](https://rustup.rs)
-with the MSVC build tools, and the first time takes a few minutes.
+## Updates
+
+*Tools, Updates* is about TracerForge itself and about its tracers.
+
+**TracerForge** looks for a new release once a day, downloads it and asks. It can also wait
+until the window is closed, or only tell. An update never stops a job, and it brings back the
+open files with their settings and the jobs that wait. Only updates that are signed with the
+key of the project are installed, see [packaging/update](packaging/update/README.md).
+
+**Tracers** can be updated from their main branches without waiting for a release. The list
+shows which version of each is in use, and which one an update would get. *Update tracers*
+builds those and switches to them without a restart. A job that runs keeps the versions that
+it started with. This needs [Rust](https://rustup.rs) with the MSVC build tools, and the
+first time takes a few minutes.
 
 The source of a tracer can be a branch (`main`), a commit (`5b92098`), or a folder on
 this computer. If a tracer has changed so much that TracerForge has to change too, the
 update stops with the message of the compiler, and everything stays as it was.
 
 All tracers are in three programs that the window starts: `tracers`, the VapourSynth
-plugin and `av1enc`. An update puts them into the folder `builds`. It does not update
-the window, the filters, x264 or x265.
+plugin and `av1enc`. An update puts them into the folder `builds`, which is in
+`%LOCALAPPDATA%\TracerForge\tracers` if TracerForge was installed. It does not update the
+filters, x264 or x265.
+
+After an update of TracerForge, tracers that were newer than its own, or that came from
+another source than `main`, are built again for it, from the same commits. Until that is
+done, or if they do not fit any more, it uses those that it came with.
 
 ## Parts
 
@@ -65,6 +83,7 @@ the window, the filters, x264 or x265.
 | `crates/media` | Reads and decodes with the tracers |
 | `crates/source` | The VapourSynth plugin `core.tracer.Source` |
 | `filters` | The filter functions, and the process that runs scripts |
+| `packaging` | The installer, and how releases are made |
 
 ## Working on it
 

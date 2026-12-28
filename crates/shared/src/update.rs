@@ -3,6 +3,10 @@
 //! The folder of TracerForge has the code of these programs in `source`. A finished
 //! build goes to `builds`, into a folder of its own, so a job that runs keeps the
 //! programs that it started with.
+//!
+//! After an update of TracerForge itself, its own tracers are used. Those that were
+//! newer, or came from somewhere else than `main`, are built again for it: see
+//! [`carried`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,6 +21,35 @@ const GITHUB: &str = "https://github.com/Xzpy909/";
 /// In the folder `tools`, it says which TracerForge that is. Builds made by another
 /// one don't count, because their programs may talk differently.
 const STAMP: &str = "build.txt";
+
+/// Where things are.
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// What came with this TracerForge: `source` and `tools`.
+    pub home: PathBuf,
+    /// Where the tracers are built. It can be the same folder. If not, it stays when
+    /// TracerForge is updated.
+    pub work: PathBuf,
+}
+
+impl Places {
+    /// Everything in one folder.
+    pub fn in_one(home: PathBuf) -> Places {
+        Places {
+            work: home.clone(),
+            home,
+        }
+    }
+}
+
+/// A tracer in use that this TracerForge does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carried {
+    pub name: String,
+    source: String,
+    commit: String,
+    pub version: String,
+}
 
 fn with_path(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |error| format!("{}: {error}", path.display())
@@ -169,18 +202,58 @@ fn complaint(output: &str) -> String {
     lines[first..].join("\n").chars().take(LENGTH).collect()
 }
 
-/// Finds the newest commits. Returns what a build would contain.
-pub fn check(
-    home: &Path,
-    wanted: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, String> {
-    let folder = home.join("source");
+fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(with_path(to))?;
+    for entry in fs::read_dir(from).map_err(with_path(from))? {
+        let path = entry.map_err(with_path(from))?.path();
+        let target = to.join(path.file_name().unwrap_or_default());
+        match path.is_dir() {
+            true => copy_folder(&path, &target)?,
+            false => drop(fs::copy(&path, &target).map_err(with_path(&path))?),
+        }
+    }
+    Ok(())
+}
+
+/// Puts the code of this TracerForge where it is built. The sources that the user
+/// entered stay, and so does what Cargo has built.
+pub fn prepare(places: &Places) -> Result<(), String> {
+    let (from, to) = (places.home.join("source"), places.work.join("source"));
+    let stamp = stamp(&places.home.join("tools"));
+    if from == to || !from.is_dir() || self::stamp(&to) == stamp && to.join(STAMP).exists() {
+        return Ok(());
+    }
+    let old = sources(&to).unwrap_or_default();
+    let crates = to.join("crates");
+    if crates.exists() {
+        fs::remove_dir_all(&crates).map_err(with_path(&crates))?;
+    }
+    copy_folder(&from, &to)?;
+    for (name, source) in old {
+        // A folder can be gone by now.
+        let _ = write_sources(&to, &[(name, source)].into());
+    }
+    fs::write(to.join(STAMP), stamp).map_err(with_path(&to))
+}
+
+fn write_sources(folder: &Path, wanted: &BTreeMap<String, String>) -> Result<(), String> {
     let path = folder.join("Cargo.toml");
     let old = read(&path)?;
     let new = with_sources(&old, wanted)?;
-    if new != old {
-        fs::write(&path, &new).map_err(with_path(&path))?;
+    match new == old {
+        true => Ok(()),
+        false => fs::write(&path, &new).map_err(with_path(&path)),
     }
+}
+
+/// Finds the newest commits. Returns what a build would contain.
+pub fn check(
+    places: &Places,
+    wanted: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    prepare(places)?;
+    let folder = places.work.join("source");
+    write_sources(&folder, wanted)?;
     // First come the tracers with a new source, because Cargo.lock doesn't know them yet.
     cargo(&folder, &["update", "--workspace"])?;
     // Only the tracers, because newer versions of other packages were never tried.
@@ -200,9 +273,13 @@ pub fn check(
 }
 
 /// Gets the newest commits and builds everything that contains tracers.
-pub fn update(home: &Path, wanted: &BTreeMap<String, String>) -> Result<Tools, String> {
-    check(home, wanted)?;
-    let folder = home.join("source");
+pub fn update(places: &Places, wanted: &BTreeMap<String, String>) -> Result<Tools, String> {
+    check(places, wanted)?;
+    build(places)
+}
+
+fn build(places: &Places) -> Result<Tools, String> {
+    let folder = places.work.join("source");
     #[rustfmt::skip]
     cargo(&folder, &[
         "build", "--profile", "fast", "--package", "tracerforge-source",
@@ -228,8 +305,92 @@ pub fn update(home: &Path, wanted: &BTreeMap<String, String>) -> Result<Tools, S
         target.join("fast").join(program("tracers")),
         target.join("fast").join(source_name()),
         target.join("av1enc/bin").join(program("av1enc")),
+        // They tell what is in it.
+        folder.join("Cargo.toml"),
+        folder.join("Cargo.lock"),
     ];
-    install(home, &files)
+    install(places, &files)
+}
+
+/// The commit of each tracer that came with this TracerForge.
+pub fn own_commits(home: &Path) -> Result<BTreeMap<String, String>, String> {
+    let folder = home.join("source");
+    let lock = read(&folder.join("Cargo.lock"))?;
+    let commit = |name: String| Some((name.clone(), locked(&lock, &name)?.1));
+    let names = sources(&folder)?.into_iter().map(|(name, _)| name);
+    Ok(names.filter_map(commit).collect())
+}
+
+/// The tracers of the last build that another TracerForge, with these commits, should
+/// not replace: newer ones, and those from an own source. `is_ahead` tells whether the
+/// first commit has something that the second lacks. If nobody knows, the user keeps it.
+pub fn carried(
+    places: &Places,
+    commits: &BTreeMap<String, String>,
+    is_ahead: impl Fn(&str, &str, &str) -> Option<bool>,
+) -> Vec<Carried> {
+    let read_build = || {
+        let (_, folder) = builds(&places.work).pop()?;
+        let lock = read(&folder.join("Cargo.lock")).ok()?;
+        Some((sources(&folder).ok()?, versions(&folder).ok()?, lock))
+    };
+    let Some((sources, mut versions, lock)) = read_build() else {
+        return Vec::new();
+    };
+    let carried = sources.into_iter().filter_map(|(name, source)| {
+        let theirs = commits.get(&name)?;
+        let (_, commit) = locked(&lock, &name)?;
+        let is_kept = Path::new(&source).is_absolute()
+            || commit != *theirs
+                && (source != "main" || is_ahead(&name, &commit, theirs) != Some(false));
+        let version = versions.remove(&name)?;
+        is_kept.then_some(Carried {
+            name,
+            source,
+            commit,
+            version,
+        })
+    });
+    carried.collect()
+}
+
+/// Whether the last build was made by the TracerForge before this one.
+pub fn is_outdated(places: &Places) -> bool {
+    newest(places).is_none() && !builds(&places.work).is_empty()
+}
+
+/// Builds the tracers that were in use again, for this TracerForge.
+pub fn rebuild(places: &Places, carried: &[Carried]) -> Result<Tools, String> {
+    prepare(places)?;
+    let folder = places.work.join("source");
+    let sources = carried
+        .iter()
+        .map(|tracer| (tracer.name.clone(), tracer.source.clone()));
+    write_sources(&folder, &sources.collect())?;
+    cargo(&folder, &["update", "--workspace"])?;
+    for Carried {
+        name,
+        source,
+        commit,
+        ..
+    } in carried
+    {
+        if !Path::new(source).is_absolute() && !is_commit(source) {
+            cargo(&folder, &["update", "--package", name, "--precise", commit])?;
+        }
+    }
+    build(places)
+}
+
+/// Whether it can work another time, because only the connection was missing.
+pub fn is_temporary(error: &str) -> bool {
+    let signs = [
+        "failed to get",
+        "failed to download",
+        "failed to fetch",
+        "nable to update",
+    ];
+    signs.iter().any(|sign| error.contains(sign))
 }
 
 fn stamp(folder: &Path) -> String {
@@ -246,8 +407,8 @@ fn tools_in(folder: &Path) -> Tools {
 }
 
 /// The finished builds with their numbers.
-fn builds(home: &Path) -> Vec<(u32, PathBuf)> {
-    let entries = fs::read_dir(home.join("builds"));
+fn builds(work: &Path) -> Vec<(u32, PathBuf)> {
+    let entries = fs::read_dir(work.join("builds"));
     let entries = entries.into_iter().flatten().flatten();
     let mut builds: Vec<_> = entries
         .filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
@@ -257,8 +418,8 @@ fn builds(home: &Path) -> Vec<(u32, PathBuf)> {
 }
 
 /// Copies programs into a new build. It only gets its number when it is complete.
-fn install(home: &Path, files: &[PathBuf]) -> Result<Tools, String> {
-    let folder = home.join("builds");
+fn install(places: &Places, files: &[PathBuf]) -> Result<Tools, String> {
+    let folder = places.work.join("builds");
     let new = folder.join("new");
     if new.exists() {
         fs::remove_dir_all(&new).map_err(with_path(&new))?;
@@ -268,25 +429,27 @@ fn install(home: &Path, files: &[PathBuf]) -> Result<Tools, String> {
         let target = new.join(file.file_name().unwrap_or_default());
         fs::copy(file, target).map_err(with_path(file))?;
     }
-    fs::write(new.join(STAMP), stamp(&home.join("tools"))).map_err(with_path(&new))?;
-    let number = builds(home).last().map_or(1, |(number, _)| number + 1);
+    fs::write(new.join(STAMP), stamp(&places.home.join("tools"))).map_err(with_path(&new))?;
+    let number = builds(&places.work)
+        .last()
+        .map_or(1, |(number, _)| number + 1);
     let finished = folder.join(number.to_string());
     fs::rename(&new, &finished).map_err(with_path(&finished))?;
     Ok(tools_in(&finished))
 }
 
 /// The programs of the newest build, if there is one for this TracerForge.
-pub fn newest(home: &Path) -> Option<Tools> {
-    let stamp_here = stamp(&home.join("tools"));
-    let mut builds = builds(home).into_iter().rev();
+pub fn newest(places: &Places) -> Option<Tools> {
+    let stamp_here = stamp(&places.home.join("tools"));
+    let mut builds = builds(&places.work).into_iter().rev();
     let (_, folder) = builds.find(|(_, folder)| stamp(folder) == stamp_here)?;
     Some(tools_in(&folder))
 }
 
 /// Deletes the builds that are no longer used.
-pub fn clean(home: &Path) {
-    let newest = newest(home);
-    for (_, folder) in builds(home) {
+pub fn clean(places: &Places) {
+    let newest = newest(places);
+    for (_, folder) in builds(&places.work) {
         let tools = tools_in(&folder);
         if newest.as_ref() == Some(&tools) {
             continue;
@@ -363,16 +526,70 @@ mod tests {
         fs::write(home.join("tools").join(STAMP), "one").unwrap();
         let file = home.join(program("tracers"));
         fs::write(&file, "").unwrap();
-        assert_eq!(newest(&home), None);
-        let first = install(&home, std::slice::from_ref(&file)).unwrap();
-        let second = install(&home, &[file]).unwrap();
+        let places = Places {
+            home: home.clone(),
+            work: home.join("work"),
+        };
+        assert_eq!(newest(&places), None);
+        assert!(!is_outdated(&places));
+        let first = install(&places, std::slice::from_ref(&file)).unwrap();
+        let second = install(&places, &[file]).unwrap();
         assert!(first != second && first.tracers.exists());
-        assert_eq!(newest(&home), Some(second.clone()));
-        clean(&home);
+        assert_eq!(newest(&places), Some(second.clone()));
+        clean(&places);
         assert!(!first.tracers.exists() && second.tracers.exists());
         // Another TracerForge was unpacked over it.
         fs::write(home.join("tools").join(STAMP), "two").unwrap();
-        assert_eq!(newest(&home), None);
+        assert_eq!(newest(&places), None);
+        assert!(is_outdated(&places));
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn keeps_newer_tracers() {
+        let folder =
+            std::env::temp_dir().join(format!("tracerforge carried {}", std::process::id()));
+        let places = Places {
+            home: folder.join("home"),
+            work: folder.join("work"),
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = places.home.join("source");
+        fs::create_dir_all(source.join("crates")).unwrap();
+        fs::create_dir_all(places.home.join("tools")).unwrap();
+        for name in ["Cargo.toml", "Cargo.lock"] {
+            fs::copy(root.join(name), source.join(name)).unwrap();
+        }
+        let set_stamp = |stamp| fs::write(places.home.join("tools").join(STAMP), stamp).unwrap();
+        set_stamp("one");
+        prepare(&places).unwrap();
+        let work = places.work.join("source");
+        write_sources(&work, &[("mkv-tracer".to_owned(), "wip".to_owned())].into()).unwrap();
+        install(&places, &[work.join("Cargo.toml"), work.join("Cargo.lock")]).unwrap();
+
+        let mut commits = own_commits(&places.home).unwrap();
+        assert_eq!(commits.len(), 13);
+        // With the same commits, there is nothing to keep.
+        assert_eq!(carried(&places, &commits, |_, _, _| Some(true)), []);
+        for name in ["av1-tracer", "opus-tracer", "vpx-tracer", "mkv-tracer"] {
+            commits.insert(name.into(), "0".repeat(40));
+        }
+        let kept = carried(&places, &commits, |name, _, _| match name {
+            "av1-tracer" => Some(true),
+            "opus-tracer" => Some(false),
+            _ => None,
+        });
+        let names: Vec<_> = kept.iter().map(|tracer| tracer.name.as_str()).collect();
+        assert_eq!(names, ["av1-tracer", "mkv-tracer", "vpx-tracer"]);
+
+        // The next TracerForge has other code, but the sources stay.
+        set_stamp("two");
+        fs::write(source.join("crates/new.rs"), "").unwrap();
+        fs::write(work.join("crates/old.rs"), "").unwrap();
+        prepare(&places).unwrap();
+        assert!(work.join("crates/new.rs").exists() && !work.join("crates/old.rs").exists());
+        let sources: BTreeMap<_, _> = sources(&work).unwrap().into_iter().collect();
+        assert_eq!((sources["mkv-tracer"].as_str(), sources.len()), ("wip", 13));
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

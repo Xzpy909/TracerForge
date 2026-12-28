@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # By "Package", which makes the installer from the folder
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,6 +24,8 @@ jobs:
     env:
       PYTHON_VERSION: 3.13.9
       CARGO_INCREMENTAL: 0
+      # Without it, they would need a package from Microsoft that not every computer has.
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
@@ -65,7 +69,7 @@ jobs:
           cp app/src-tauri/target/fast/TracerForge.exe README.md THIRD-PARTY.md TracerForge/
           cp target/fast/tracers.exe target/fast/tracerforge_source.dll av1enc/bin/av1enc.exe TracerForge/tools/
           cp -r filters TracerForge/
-          # The code of what contains tracers, for Tools, Update tracers.
+          # The code of what contains tracers, for Tools, Updates.
           mkdir TracerForge/source
           git archive HEAD Cargo.toml Cargo.lock crates | tar -x -C TracerForge/source
           git rev-parse HEAD > TracerForge/tools/build.txt
@@ -73,6 +77,11 @@ jobs:
           7z x -bd -oTracerForge/python python.zip
           printf 'python313.zip\n.\nLib/site-packages\nimport site\n' > TracerForge/python/python313._pth
           python -m pip install --only-binary :all: --target TracerForge/python/Lib/site-packages -r filters/requirements.txt
+          # VapourSynth needs it, and Python does not bring it along.
+          studio=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
+          libraries=$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | tail -n 1)
+          cp "$libraries/msvcp140.dll" TracerForge/python/
+          tail -n +1 app/node_modules/@fontsource-variable/*/LICENSE > TracerForge/Fonts.txt
 
       - name: A whole encode
         run: |
@@ -84,10 +93,15 @@ jobs:
         run: |
           cp -r TracerForge updated
           sources=$(sed -n 's/^source = .*Xzpy909\/\(.*\)?branch=main#\([0-9a-f]*\).*/\1=\2/p' Cargo.lock)
-          target/fast/examples/update.exe updated $sources
+          target/fast/examples/update.exe updated updated $sources
           python .github/scripts/try_encode.py target/fast/examples/encode.exe updated
 
       - uses: actions/upload-artifact@v5
         with:
           name: TracerForge
           path: TracerForge
+      # For trying the installer
+      - uses: actions/upload-artifact@v5
+        with:
+          name: encode
+          path: target/fast/examples/encode.exe
