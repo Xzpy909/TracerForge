@@ -16,9 +16,7 @@ encoding to AV1. x264 and x265 are used as separate programs.
 - Zones on the timeline give parts of an AV1 video a better or worse quality.
 - Encodes AV1 with a constant quality, or in two passes for a bitrate or a file size.
 - Keeps the Dolby Vision and HDR10+ metadata of HEVC and AV1 videos, matched to
-  the frames, the cropping and the new size. x265 videos get it inside. For AV1 it
-  is saved next to the video, as the files of `dovi_tool` and `hdr10plus_tool`,
-  because `av1enc` cannot take it yet. Profile 7 becomes 8.1.
+  the frames, the cropping and the new size. Profile 7 becomes 8.1.
 - Can keep the metadata of the source, such as dates, the place and the device.
   Videos that phones store on their side are always shown upright.
 - Templates can remember which languages to keep in new files.

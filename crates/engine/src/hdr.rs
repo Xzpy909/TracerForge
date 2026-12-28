@@ -81,13 +81,15 @@ impl Dolby {
         }
     }
 
-    /// Describes an HEVC video in MKV and MP4 files.
-    pub fn hevc_config(self, width: u32, height: u32, fps: (u32, u32)) -> [u8; 24] {
+    /// Describes an AV1 or HEVC video in MKV and MP4 files.
+    pub fn config(self, is_av1: bool, width: u32, height: u32, fps: (u32, u32)) -> [u8; 24] {
         let (profile, compatibility) = match self {
             Dolby::P5 => (5, 0),
             Dolby::P81 => (8, 1),
             Dolby::P84 => (8, 4),
         };
+        // AV1 has one profile for all of them.
+        let profile = if is_av1 { 10 } else { profile };
         let level = level(width, height, fps);
         let mut config = [0; 24];
         // Version 1.0, then flags for the RPU and the base layer.
@@ -675,12 +677,15 @@ mod tests {
 
     #[test]
     fn describes_dolby_vision() {
-        let config = Dolby::P81.hevc_config(3840, 2160, (24000, 1001));
+        let config = Dolby::P81.config(false, 3840, 2160, (24000, 1001));
         assert_eq!(config[..5], [1, 0, 8 << 1, 6 << 3 | 5, 1 << 4]);
         assert_eq!(dolby_box(&config), *b"dvvC");
-        let config = Dolby::P5.hevc_config(1920, 1080, (60, 1));
+        let config = Dolby::P5.config(false, 1920, 1080, (60, 1));
         assert_eq!(config[..5], [1, 0, 5 << 1, 5 << 3 | 5, 0]);
         assert_eq!(dolby_box(&config), *b"dvcC");
+        let config = Dolby::P84.config(true, 1920, 1080, (24, 1));
+        assert_eq!(config[..5], [1, 0, 10 << 1, 3 << 3 | 5, 4 << 4]);
+        assert_eq!(dolby_box(&config), *b"dvvC");
     }
 
     #[test]

@@ -67,11 +67,6 @@
 
   const shownSize = (size: number) => size.toFixed(size < 100 ? 1 : 0);
 
-  const savesHdr = $derived(
-    project.encoder === 'av1' &&
-      project.hdrRows.some(({ kind, canKeep }) => canKeep && project.hdr[kind]),
-  );
-
   const items = (): MenuItem[] => [
     ...grouped(
       app.profiles.map((other) => ({
@@ -135,9 +130,6 @@
       </span>
     </label>
   {/each}
-  {#if savesHdr}
-    <p class="muted">Saved next to the video, because av1enc cannot take it yet.</p>
-  {/if}
   <footer>
     <button class="link" onclick={() => (app.dialog = { name: 'options', onlyChanged: false })}>
       Options
@@ -178,11 +170,6 @@
     align-items: center;
     justify-content: flex-end;
     gap: 10px;
-  }
-
-  p {
-    margin: 4px 0;
-    font-size: 12px;
   }
 
   footer {

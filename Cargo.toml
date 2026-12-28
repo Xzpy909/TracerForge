@@ -10,7 +10,7 @@ edition = "2024"
 [workspace.dependencies]
 # The tracers, each pinned to a commit of its main branch.
 aac-tracer = { git = "https://github.com/Xzpy909/aac-tracer", rev = "32f4e92269d6d1571befc2e7fd58477233e0b0a4" }
-av1-tracer = { git = "https://github.com/Xzpy909/av1-tracer", rev = "acd20179b42553117cadc42f443963bf6cd3dc4a" }
+av1-tracer = { git = "https://github.com/Xzpy909/av1-tracer", rev = "27fe31c07898c83b9e829e15d81101d1e68ee730" }
 flac-tracer = { git = "https://github.com/Xzpy909/flac-tracer", rev = "7aeb940c1bbe00128d4194950216d6a55fbb1b33" }
 mkv-tracer = { git = "https://github.com/Xzpy909/mkv-tracer", rev = "dc3b572aa33fb054fd92ffa1dc716fe424d0984a" }
 mp4-tracer = { git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }

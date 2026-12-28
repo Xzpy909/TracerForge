@@ -469,10 +469,11 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         rotation,
         ..facts.look(coded.bits, is_constant)
     };
-    if job.encoder == Encoder::X265 && coded.bits >= 10 {
-        let config = |dolby: Dolby| dolby.hevc_config(facts.width, facts.height, facts.fps);
+    if coded.bits >= 10 {
+        let is_av1 = job.encoder == Encoder::Av1;
+        let config = |dolby: Dolby| dolby.config(is_av1, facts.width, facts.height, facts.fps);
         look.dolby_vision = dolby.map(config);
-    } else if job.encoder == Encoder::X265 && has_hdr {
+    } else if has_hdr {
         control.say("");
         control.say("Dolby Vision and HDR10+ are left out, because they need 10 bits.");
     }
@@ -618,21 +619,10 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     control.update(|status| status.bytes = size);
     control.say("");
     control.say(format!("Wrote {}", job.target.display()));
-    if job.encoder == Encoder::Av1 {
-        // av1enc cannot take them yet.
-        for (name, end) in [(RPU_FILE, "rpu.bin"), (HDR10_PLUS_FILE, "hdr10plus.json")] {
-            let made = workshop.path(name);
-            if made.exists() {
-                let place = beside(&job.target, end, job.overwrite);
-                fs::rename(&made, &place).map_err(text)?;
-                control.say(format!("Wrote {}", place.display()));
-            }
-        }
-    }
     Ok(())
 }
 
-/// The files with HDR metadata for the encoder.
+/// The files with HDR metadata for av1enc.
 const RPU_FILE: &str = "rpu.bin";
 const HDR10_PLUS_FILE: &str = "hdr10plus.json";
 
@@ -642,7 +632,13 @@ fn wanted_hdr(job: &Job) -> HdrJob {
         let mut options = job.passes.iter().flatten();
         options.any(|option| option == name || option.starts_with(&format!("{name}=")))
     };
-    let can_carry = job.encoder != Encoder::X264;
+    let mut pairs = job.passes.iter().flat_map(|options| options.windows(2));
+    let can_carry = match job.encoder {
+        // This metadata is only for HDR, which needs 10 bits.
+        Encoder::Av1 => !pairs.any(|pair| pair == ["--bits", "8"]),
+        Encoder::X264 => false,
+        Encoder::X265 => true,
+    };
     HdrJob {
         dolby_vision: job.hdr.dolby_vision && can_carry && !has("--dolby-vision-rpu"),
         hdr10_plus: job.hdr.hdr10_plus && can_carry && !has("--dhdr10-info"),
@@ -677,16 +673,6 @@ fn fit_hdr(
     }
     control.say("");
     Ok(fitted)
-}
-
-/// A file next to the target, with the same name but for its end.
-fn beside(target: &Path, end: &str, overwrite: bool) -> PathBuf {
-    let place = target.with_extension(end);
-    let mut places = (2..1000).map(|number| target.with_extension(format!("{number}.{end}")));
-    match overwrite || !place.exists() {
-        true => place,
-        false => places.find(|other| !other.exists()).unwrap_or(place),
-    }
 }
 
 /// Where the chapters are after cutting.
@@ -823,7 +809,7 @@ impl Facts {
         }
     }
 
-    /// Options that tell x264 and x265 about the colors, unless there are some.
+    /// Options that tell the encoder about the colors, unless there are some.
     fn options(&self, encoder: Encoder, given: &[String]) -> Vec<String> {
         let color = self.color();
         let primaries = match color.primaries {
@@ -861,10 +847,15 @@ impl Facts {
             10 => "bt2020c",
             _ => "",
         };
-        let is_x265 = encoder == Encoder::X265;
-        let range = match (color.full_range, is_x265) {
-            (Some(true), true) => "full",
-            (Some(true), false) => "pc",
+        let range = match (color.full_range, encoder) {
+            (Some(true), Encoder::X264) => "pc",
+            (Some(true), _) => "full",
+            _ => "",
+        };
+        let chroma = match (self.colors.chroma, encoder) {
+            (Some(0), Encoder::Av1) => "left",
+            (Some(2), Encoder::Av1) => "topleft",
+            // The others take this for what is usual.
             _ => "",
         };
         let (mut display, mut light) = (String::new(), String::new());
@@ -891,17 +882,29 @@ impl Facts {
                 light = format!("{pixel},{average}");
             }
         }
-        let names = match is_x265 {
-            true => ["--master-display", "--max-cll"],
-            false => ["--mastering-display", "--cll"],
+        let names = match encoder {
+            Encoder::Av1 => ["--primaries", "--matrix", "--master-display", "--max-cll"],
+            Encoder::X264 => [
+                "--colorprim",
+                "--colormatrix",
+                "--mastering-display",
+                "--cll",
+            ],
+            Encoder::X265 => [
+                "--colorprim",
+                "--colormatrix",
+                "--master-display",
+                "--max-cll",
+            ],
         };
         let options = [
-            ("--colorprim", primaries),
+            (names[0], primaries),
             ("--transfer", transfer),
-            ("--colormatrix", matrix),
+            (names[1], matrix),
             ("--range", range),
-            (names[0], &display),
-            (names[1], &light),
+            ("--chroma", chroma),
+            (names[2], &display),
+            (names[3], &light),
         ];
         let missing = options.into_iter().filter(|(name, value)| {
             !value.is_empty() && !given.iter().any(|option| option == name)
@@ -1002,8 +1005,14 @@ fn encode(
             fitted = fit_hdr(dynamic, job.encoder, &found, workshop, control)?;
         }
         let mut options = options.clone();
-        if job.encoder != Encoder::Av1 {
-            options.extend(found.options(job.encoder, &options));
+        options.extend(found.options(job.encoder, &options));
+        for (name, file) in [
+            ("--dolby-vision", RPU_FILE),
+            ("--hdr10plus", HDR10_PLUS_FILE),
+        ] {
+            if workshop.path(file).exists() {
+                options.extend([name.to_owned(), file.to_owned()]);
+            }
         }
         options.extend(["--frames".into(), found.frames.to_string()]);
         let is_analysis =
@@ -1354,6 +1363,35 @@ mod tests {
         assert!(av1_settings(&options, 10).starts_with("rc=2pass / bitrate=1500 / speed=2 / "));
         let options = ["--zones", "0,99,q=60/200,299,b=1.5"].map(str::to_owned);
         assert!(av1_settings(&options, 10).ends_with(" / zones=0,99,q=60/200,299,b=1.5"));
+    }
+
+    #[test]
+    fn tells_encoders_about_colors() {
+        let colors = Colors {
+            primaries: Some(9),
+            transfer: Some(16),
+            matrix: Some(9),
+            chroma: Some(2),
+            max_light: Some(1000),
+            average_light: Some(400),
+            ..Colors::default()
+        };
+        let facts = Facts {
+            width: 1920,
+            height: 1080,
+            frames: 1,
+            fps: (24, 1),
+            colors,
+        };
+        let options = |encoder, given: &[String]| facts.options(encoder, given).join(" ");
+        assert_eq!(
+            options(Encoder::Av1, &["--transfer".into(), "hlg".into()]),
+            "--primaries bt2020 --matrix bt2020nc --chroma topleft --max-cll 1000,400"
+        );
+        assert_eq!(
+            options(Encoder::X264, &[]),
+            "--colorprim bt2020 --transfer smpte2084 --colormatrix bt2020nc --cll 1000,400"
+        );
     }
 
     #[test]
