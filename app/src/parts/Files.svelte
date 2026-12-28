@@ -2,7 +2,7 @@
   import { app } from '../lib/app.svelte.ts';
   import Icon from './Icon.svelte';
   import JobCard from './JobCard.svelte';
-
+  import UpdateCard from './UpdateCard.svelte';
 </script>
 
 <aside>
@@ -35,6 +35,7 @@
   <div class="list">
     {#each app.jobs as job (job.id)}<JobCard {job} />{/each}
   </div>
+  <UpdateCard />
 </aside>
 
 <style>

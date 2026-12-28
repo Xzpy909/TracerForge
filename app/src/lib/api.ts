@@ -138,6 +138,8 @@ export interface Tracers {
   sources: [string, string][];
   /** The versions in use. */
   versions: Versions;
+  /** After an update of TracerForge: the versions that are being built again for it. */
+  rebuilding: Versions;
 }
 
 async function picture(command: string, args: Record<string, unknown>): Promise<ImageData | null> {
@@ -175,6 +177,44 @@ export const checkTracers = (sources: Record<string, string>) =>
   invoke<Versions>('check_tracers', { sources });
 export const updateTracers = (sources: Record<string, string>) =>
   invoke<Tracers>('update_tracers', { sources });
+
+export interface Release {
+  version: string;
+  /** Such as "2027-01-04". */
+  date: string;
+  notes: string[];
+  size: number;
+  /** The tracers that somebody updated here to something newer than this release has. */
+  newerTracers: string[];
+}
+
+export interface UpdateChoices {
+  /** Whether to look for updates every day. */
+  looks: boolean;
+  when: 'ask' | 'close' | 'tell';
+  looked: number;
+  /** The version that the user does not want. */
+  skipped: string;
+}
+
+export interface About {
+  version: string;
+  isInstalled: boolean;
+  /** Whether this is the first start after an update. */
+  isUpdated: boolean;
+  notes: string[];
+  choices: UpdateChoices;
+}
+
+export const about = () => invoke<About>('about');
+export const saveUpdateChoices = (choices: UpdateChoices) =>
+  invoke<void>('save_update_choices', { choices });
+/** The newest release, if it is newer than this program. */
+export const lookForUpdate = () => invoke<Release | null>('look_for_update');
+export const downloadUpdate = () => invoke<void>('download_update');
+/** Starts the installer. If this works, the program ends. */
+export const installUpdate = () => invoke<void>('install_update');
+export const openReleasePage = () => invoke<void>('open_release_page');
 
 export const loadSettings = () => invoke<unknown>('load_settings');
 export const saveSettings = (settings: unknown) => invoke<void>('save_settings', { settings });

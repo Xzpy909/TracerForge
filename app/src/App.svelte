@@ -15,13 +15,14 @@
   import Finish from './parts/Finish.svelte';
   import Jobs from './parts/Jobs.svelte';
   import Menu from './parts/Menu.svelte';
+  import NewsDialog from './parts/NewsDialog.svelte';
   import OptionsDialog from './parts/OptionsDialog.svelte';
   import Preview from './parts/Preview.svelte';
   import ProgramsDialog from './parts/ProgramsDialog.svelte';
   import ScriptDialog from './parts/ScriptDialog.svelte';
   import Timeline from './parts/Timeline.svelte';
   import TopBar from './parts/TopBar.svelte';
-  import TracersDialog from './parts/TracersDialog.svelte';
+  import UpdatesDialog from './parts/UpdatesDialog.svelte';
   import Tracks from './parts/Tracks.svelte';
 
   const project = $derived(app.current);
@@ -60,6 +61,11 @@
     const { settings } = app;
     const timer = setTimeout(() => void app.save(settings), 500);
     return () => clearTimeout(timer);
+  });
+
+  // An update that waits for the jobs starts when the last one is finished.
+  $effect(() => {
+    if (app.releases.isAfterJobs && !app.hasWork) void app.releases.go();
   });
 
   function key(event: KeyboardEvent) {
@@ -138,8 +144,10 @@
 
 {#if app.dialog?.name === 'programs'}
   <ProgramsDialog />
-{:else if app.dialog?.name === 'tracers'}
-  <TracersDialog />
+{:else if app.dialog?.name === 'updates'}
+  <UpdatesDialog />
+{:else if app.dialog?.name === 'news'}
+  <NewsDialog />
 {:else if app.dialog?.name === 'entries'}
   <EntriesDialog list={app.dialog.list} />
 {:else if app.dialog && project}

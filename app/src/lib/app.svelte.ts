@@ -15,6 +15,7 @@ import {
 } from './presets.ts';
 import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
+import { AppUpdater } from './updates.svelte.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
 
 export type EntryList = 'profiles' | 'filterPresets' | 'templates';
@@ -23,7 +24,8 @@ export type Dialog =
   | { name: 'container' }
   | { name: 'script' }
   | { name: 'programs' }
-  | { name: 'tracers' }
+  | { name: 'updates' }
+  | { name: 'news' }
   | { name: 'entries'; list: EntryList };
 
 /** What only the window knows about a job. */
@@ -61,6 +63,7 @@ class App {
   programs = $state<Programs | null>(null);
   ownPrograms = $state<Partial<Programs>>({});
   updater = new Updater(() => this.refreshPrograms());
+  releases = new AppUpdater(() => this.activeJob !== null);
   #isLoaded = false;
 
   jobs = $state<JobState[]>([]);
@@ -88,6 +91,7 @@ class App {
     if (saved?.template !== undefined) this.template = saved.template;
     await this.choosePrograms(saved?.ownPrograms ?? {});
     this.#isLoaded = true;
+    await this.releases.start();
     await this.openFiles(await api.firstFiles());
   }
 

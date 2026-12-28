@@ -8,6 +8,7 @@
     width = '620px',
     height = 'auto',
     head,
+    hasDone = true,
     children,
   }: {
     title: string;
@@ -15,6 +16,8 @@
     width?: string;
     height?: string;
     head?: Snippet;
+    /** Whether it is closed at the top. If not, it has its own buttons. */
+    hasDone?: boolean;
     children: Snippet;
   } = $props();
 </script>
@@ -31,7 +34,7 @@
       <b>{title}</b>
       <span class={['muted cut', { grow: !head }]}>{note}</span>
       {@render head?.()}
-      <button class="main" onclick={() => (app.dialog = null)}>Done</button>
+      {#if hasDone}<button class="main" onclick={() => (app.dialog = null)}>Done</button>{/if}
     </header>
     {@render children()}
   </div>

@@ -12,6 +12,8 @@ export class Updater {
   doing = $state<'nothing' | 'checking' | 'building'>('nothing');
   error = $state('');
   isUpdated = $state(false);
+  rebuilding = $state.raw<Versions>({});
+  isRebuilding = $derived(Object.keys(this.rebuilding).length > 0);
   fresh = $derived(newTracers(this.sources, this.versions, this.latest));
   #onUpdate: () => Promise<void>;
 
@@ -30,7 +32,7 @@ export class Updater {
       this.error = String(error);
       return;
     }
-    if (this.canUpdate) await this.check();
+    if (this.canUpdate && !this.isRebuilding) await this.check();
   }
 
   async check() {
@@ -62,9 +64,10 @@ export class Updater {
     this.doing = 'nothing';
   }
 
-  #show({ canUpdate, sources, versions }: api.Tracers) {
+  #show({ canUpdate, sources, versions, rebuilding }: api.Tracers) {
     this.canUpdate = canUpdate;
     this.sources = sources;
     this.versions = versions;
+    this.rebuilding = rebuilding;
   }
 }
