@@ -1,5 +1,6 @@
 /* What the Rust side offers, see src-tauri/src/main.rs. */
 import { invoke } from '@tauri-apps/api/core';
+import type { Session } from './session.ts';
 
 export interface FileInfo {
   path: string;
@@ -144,6 +145,8 @@ export interface Tracers {
   versions: Versions;
   /** After an update of TracerForge: the versions that are being built again for it. */
   rebuilding: Versions;
+  /** Why that did not work. */
+  rebuildError: string;
 }
 
 async function picture(command: string, args: Record<string, unknown>): Promise<ImageData | null> {
@@ -194,32 +197,46 @@ export interface Release {
   newerTracers: string[];
 }
 
-export interface UpdateChoices {
+/** What the updater remembers. */
+export interface UpdateMemo {
   /** Whether to look for updates every day. */
   looks: boolean;
   when: 'ask' | 'close' | 'tell';
+  /** When it last looked, as `Date.now` gives it. */
   looked: number;
+  /** The newest version at that time. */
+  found: string;
   /** The version that the user does not want. */
   skipped: string;
+  /** The version that ran last. Only the Rust side needs it. */
+  seen: string;
 }
 
 export interface About {
   version: string;
+  /** Whether updates can be looked for at all. */
+  canLook: boolean;
   isInstalled: boolean;
   /** Whether this is the first start after an update. */
   isUpdated: boolean;
+  /** Whether an update is known from the last time. */
+  isKnown: boolean;
   notes: string[];
-  choices: UpdateChoices;
+  memo: UpdateMemo;
 }
 
 export const about = () => invoke<About>('about');
-export const saveUpdateChoices = (choices: UpdateChoices) =>
-  invoke<void>('save_update_choices', { choices });
+export const saveMemo = (memo: UpdateMemo) => invoke<void>('save_memo', { memo });
 /** The newest release, if it is newer than this program. */
 export const lookForUpdate = () => invoke<Release | null>('look_for_update');
 export const downloadUpdate = () => invoke<void>('download_update');
-/** Starts the installer. If this works, the program ends. */
-export const installUpdate = () => invoke<void>('install_update');
+/** Starts the installer. If this works, the program ends. With a session it opens again,
+    and `takeSession` gives that back. */
+export const installUpdate = (session: Session | null) =>
+  invoke<void>('install_update', { session });
+/** What was open before an update, and the new number of each job that waits. */
+export const takeSession = () =>
+  invoke<[Session, Record<number, number>] | null>('take_session');
 export const openReleasePage = () => invoke<void>('open_release_page');
 
 export const loadSettings = () => invoke<unknown>('load_settings');

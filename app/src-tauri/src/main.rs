@@ -4,26 +4,30 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod queue;
+mod release;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tracerforge_shared::bars::{self, Bars};
 use tracerforge_shared::job::Job;
 use tracerforge_shared::preview::{Failure, Output, Preview, Screen};
 use tracerforge_shared::tools::Tools;
+use tracerforge_shared::update::Places;
 use tracerforge_shared::{program, update};
 
 use crate::queue::{Queue, QueueState};
+use crate::release::{Memo, Release, Source};
 
 struct App {
-    home: PathBuf,
+    places: Places,
     /// What was found by itself.
     found: Mutex<Tools>,
     /// The places that the user chose.
@@ -33,13 +37,34 @@ struct App {
     settings: PathBuf,
     /// Held while Cargo works, because it can only do one thing at a time.
     updating: Mutex<()>,
+    /// The tracers that are being built again after an update of TracerForge.
+    rebuilding: Mutex<BTreeMap<String, String>>,
+    /// Where the updater keeps what it knows, and its downloads.
+    memo: PathBuf,
+    downloads: PathBuf,
+    /// What was open before an update.
+    session: PathBuf,
+    /// Whether this is the first start after an update.
+    is_updated: bool,
+    release: Mutex<Option<Release>>,
+    /// The downloaded installer.
+    setup: Mutex<Option<PathBuf>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl App {
     fn tools(&self) -> Tools {
-        let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
-        let own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = lock(&self.found);
+        let own = lock(&self.own);
         found.clone().with(&own)
+    }
+
+    /// Why the last tracers could not be built again after an update of TracerForge.
+    fn rebuild_error(&self) -> PathBuf {
+        self.places.work.join("rebuild-error.txt")
     }
 
     /// Asks the preview, and starts it before if necessary.
@@ -47,7 +72,7 @@ impl App {
         &self,
         question: impl FnOnce(&mut Preview) -> Result<T, Failure>,
     ) -> Result<T, String> {
-        let mut preview = self.preview.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut preview = lock(&self.preview);
         let text = |failure: Failure| failure.text().to_owned();
         let running = match &mut *preview {
             Some(running) => running,
@@ -194,19 +219,15 @@ async fn job_picture(app: AppHandle, id: u64) -> Result<Response, String> {
 /// The programs in use, and those that the user chose.
 #[tauri::command]
 fn programs(app: State<App>) -> (Tools, Tools) {
-    let own = app
-        .own
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let own = lock(&app.own).clone();
     (app.tools(), own)
 }
 
 #[tauri::command]
 fn set_programs(app: State<App>, own: Tools) {
-    *app.own.lock().unwrap_or_else(PoisonError::into_inner) = own;
+    *lock(&app.own) = own;
     // The next one starts with the new places.
-    *app.preview.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *lock(&app.preview) = None;
 }
 
 /// What the window shows about the tracers.
@@ -219,11 +240,15 @@ struct Tracers {
     sources: Vec<(String, String)>,
     /// The versions in use.
     versions: BTreeMap<String, String>,
+    /// After an update of TracerForge: the versions that are being built again for it.
+    rebuilding: BTreeMap<String, String>,
+    /// Why that did not work.
+    rebuild_error: String,
 }
 
 fn describe_tracers(app: &App) -> Result<Tracers, String> {
     let versions = program::versions(&app.tools())?;
-    let sources = update::sources(&app.home.join("source"));
+    let sources = update::sources(&app.places.work.join("source"));
     Ok(Tracers {
         can_update: sources.is_ok(),
         sources: sources.unwrap_or_else(|_| {
@@ -231,7 +256,51 @@ fn describe_tracers(app: &App) -> Result<Tracers, String> {
             names.map(|name| (name, String::new())).collect()
         }),
         versions,
+        rebuilding: lock(&app.rebuilding).clone(),
+        rebuild_error: fs::read_to_string(app.rebuild_error()).unwrap_or_default(),
     })
+}
+
+/// Uses new tracers from now on. A job that runs goes on with those that it started with.
+fn switch(app: &App, new: &Tools) {
+    let old = {
+        let mut found = lock(&app.found);
+        let changed = found.clone().with(new);
+        std::mem::replace(&mut *found, changed)
+    };
+    app.queue.replace(&old, new);
+    *lock(&app.preview) = None;
+}
+
+/// After an update of TracerForge: builds the tracers again that were newer than its own.
+fn rebuild_tracers(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let _turn = lock(&app.updating);
+    let _ = fs::remove_file(app.rebuild_error());
+    let commits = update::own_commits(&app.places.home).unwrap_or_default();
+    let carried = update::carried(&app.places, &commits, release::is_ahead);
+    if !carried.is_empty() {
+        let versions = carried
+            .iter()
+            .map(|tracer| (tracer.name.clone(), tracer.version.clone()));
+        *lock(&app.rebuilding) = versions.collect();
+        let _ = handle.emit("tracers", ());
+        let result = update::rebuild(&app.places, &carried);
+        lock(&app.rebuilding).clear();
+        match result {
+            Ok(new) => switch(&app, &new),
+            Err(error) => {
+                let _ = fs::write(app.rebuild_error(), &error);
+                if update::is_temporary(&error) {
+                    // The old build stays, so the next start tries again.
+                    let _ = handle.emit("tracers", ());
+                    return;
+                }
+            }
+        }
+        let _ = handle.emit("tracers", ());
+    }
+    update::clean(&app.places);
 }
 
 #[tauri::command]
@@ -246,8 +315,8 @@ async fn check_tracers(
     sources: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
     away(app, move |app| {
-        let _turn = app.updating.lock().unwrap_or_else(PoisonError::into_inner);
-        update::check(&app.home, &sources)
+        let _turn = lock(&app.updating);
+        update::check(&app.places, &sources)
     })
     .await
 }
@@ -260,18 +329,25 @@ async fn update_tracers(
     sources: BTreeMap<String, String>,
 ) -> Result<Tracers, String> {
     away(app, move |app| {
-        let _turn = app.updating.lock().unwrap_or_else(PoisonError::into_inner);
-        let new = update::update(&app.home, &sources)?;
-        let old = {
-            let mut found = app.found.lock().unwrap_or_else(PoisonError::into_inner);
-            let changed = found.clone().with(&new);
-            std::mem::replace(&mut *found, changed)
-        };
-        app.queue.replace(&old, &new);
-        *app.preview.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let _turn = lock(&app.updating);
+        let new = update::update(&app.places, &sources)?;
+        let _ = fs::remove_file(app.rebuild_error());
+        switch(app, &new);
         describe_tracers(app)
     })
     .await
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let text = |error: std::io::Error| format!("{}: {error}", path.display());
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(text)?;
+    }
+    // A crash in the middle must not leave half a file.
+    let new = path.with_extension("new");
+    let json = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
+    fs::write(&new, json).map_err(text)?;
+    fs::rename(&new, path).map_err(text)
 }
 
 #[tauri::command]
@@ -281,14 +357,157 @@ fn load_settings(app: State<App>) -> Option<serde_json::Value> {
 
 #[tauri::command]
 fn save_settings(app: State<App>, settings: serde_json::Value) -> Result<(), String> {
-    let text = |error: std::io::Error| format!("{}: {error}", app.settings.display());
-    if let Some(folder) = app.settings.parent() {
-        fs::create_dir_all(folder).map_err(text)?;
+    write_json(&app.settings, &settings)
+}
+
+/// What the window shows about this version.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct About {
+    version: &'static str,
+    /// Without the public half of the signing key, there are no updates.
+    can_look: bool,
+    is_installed: bool,
+    is_updated: bool,
+    /// Whether an update was found before, but not installed.
+    is_known: bool,
+    notes: Vec<String>,
+    memo: Memo,
+}
+
+#[tauri::command]
+fn about(app: State<App>) -> About {
+    let memo = Memo::load(&app.memo);
+    About {
+        version: release::VERSION,
+        can_look: Source::new().is_some(),
+        is_installed: release::is_installed(),
+        is_updated: app.is_updated,
+        is_known: release::is_newer(&memo.found, release::VERSION) && memo.found != memo.skipped,
+        notes: release::own_notes(),
+        memo,
     }
-    // A crash in the middle must not leave half a file.
-    let new = app.settings.with_extension("new");
-    fs::write(&new, format!("{settings:#}")).map_err(text)?;
-    fs::rename(&new, &app.settings).map_err(text)
+}
+
+#[tauri::command]
+fn save_memo(app: State<App>, memo: Memo) -> Result<(), String> {
+    write_json(&app.memo, &memo)
+}
+
+/// What the window shows about an update.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct News {
+    version: String,
+    date: String,
+    notes: Vec<String>,
+    size: u64,
+    /// The tracers in use that are newer than those in the update.
+    newer_tracers: Vec<String>,
+}
+
+fn source() -> Result<Source, String> {
+    Source::new().ok_or_else(|| "This copy cannot look for updates.".to_owned())
+}
+
+/// The newest release, if it is newer than this program.
+#[tauri::command]
+async fn look_for_update(app: AppHandle) -> Result<Option<News>, String> {
+    away(app, |app| {
+        let release = source()?.newest()?;
+        if !release::is_newer(&release.version, release::VERSION) {
+            return Ok(None);
+        }
+        let carried = update::carried(&app.places, &release.tracers, release::is_ahead);
+        let news = News {
+            version: release.version.clone(),
+            date: release.date.clone(),
+            notes: release.notes.clone(),
+            size: release.windows.size,
+            newer_tracers: carried.into_iter().map(|tracer| tracer.name).collect(),
+        };
+        *lock(&app.release) = Some(release);
+        Ok(Some(news))
+    })
+    .await
+}
+
+fn asset(app: &App) -> Result<release::Asset, String> {
+    let release = lock(&app.release);
+    let release = release.as_ref().ok_or("There is no update.")?;
+    Ok(release.windows.clone())
+}
+
+#[tauri::command]
+async fn download_update(app: AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    away(app, move |app| {
+        let shown = AtomicU64::new(0);
+        let path = source()?.download(&asset(app)?, &app.downloads, |done| {
+            // Each percent once, or the window has too much to do.
+            let percent = (done * 100.0) as u64;
+            if shown.swap(percent, Ordering::Relaxed) != percent {
+                let _ = handle.emit("update", done);
+            }
+        })?;
+        *lock(&app.setup) = Some(path);
+        Ok(())
+    })
+    .await
+}
+
+/// What comes back after an update.
+#[derive(Serialize, Deserialize)]
+struct Session {
+    /// What the window wants to remember.
+    window: serde_json::Value,
+    /// The jobs that wait, with the numbers that the window knows them by.
+    jobs: Vec<(u64, Job)>,
+}
+
+/// Starts the installer and ends the program. With a session, it opens again.
+#[tauri::command]
+async fn install_update(app: AppHandle, session: Option<serde_json::Value>) -> Result<(), String> {
+    let handle = app.clone();
+    away(app, move |app| {
+        let path = lock(&app.setup)
+            .clone()
+            .ok_or("The update is not here yet.")?;
+        let opens_again = session.is_some();
+        if let Some(window) = session {
+            // Then a job cannot start any more, and be in the middle when the program ends.
+            if !app.queue.rest() {
+                return Err("A job is still running.".into());
+            }
+            let jobs = app.queue.waiting();
+            write_json(&app.session, &Session { window, jobs })?;
+        }
+        if let Err(error) = release::install(&path, &asset(app)?, opens_again) {
+            let _ = fs::remove_file(&app.session);
+            return Err(error);
+        }
+        Ok(())
+    })
+    .await?;
+    if let Some(window) = handle.get_webview_window("main") {
+        window.destroy().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// What was open before an update, once. The jobs are in the queue then, and wait.
+#[tauri::command]
+fn take_session(app: State<App>) -> Option<(serde_json::Value, BTreeMap<u64, u64>)> {
+    let text = fs::read(&app.session).ok()?;
+    let _ = fs::remove_file(&app.session);
+    let Session { window, jobs } = serde_json::from_slice(&text).ok()?;
+    let add = |(old, job)| (old, app.queue.add(job, app.tools()));
+    Some((window, jobs.into_iter().map(add).collect()))
+}
+
+#[tauri::command]
+fn open_release_page() -> Result<(), String> {
+    opener::open_browser(release::PAGE).map_err(|error| error.to_string())
 }
 
 /// The files that the program was started with.
@@ -303,9 +522,8 @@ fn first_files() -> Vec<String> {
         .collect()
 }
 
-/// The folder with the filters and programs: that of the program, or for work
-/// on it the one given.
-fn home() -> PathBuf {
+/// The folder of the program, or for work on it the one given.
+fn program_folder() -> PathBuf {
     if let Some(home) = env::var_os("TRACERFORGE_HOME") {
         return home.into();
     }
@@ -317,21 +535,57 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let settings = app.path().app_config_dir()?.join("settings.json");
-            let home = home();
-            update::clean(&home);
-            let mut found = Tools::find(&home);
-            if let Some(build) = update::newest(&home) {
+            let config = app.path().app_config_dir()?;
+            let data = app.path().local_data_dir()?.join("TracerForge");
+            let program = program_folder();
+            let home = release::parts(&program);
+            let places = match release::is_installed() {
+                true => Places {
+                    home,
+                    work: data.join("tracers"),
+                },
+                false => Places::in_one(home),
+            };
+            if let Err(error) = update::prepare(&places) {
+                eprintln!("TracerForge: {error}");
+            }
+            let is_outdated = update::is_outdated(&places);
+            let mut found = Tools::find(&places.home);
+            if let Some(build) = update::newest(&places) {
                 found = found.with(&build);
             }
+            let memo = data.join("updates.json");
+            let mut known = Memo::load(&memo);
+            let is_updated =
+                !known.seen.is_empty() && release::is_newer(release::VERSION, &known.seen);
+            if known.seen != release::VERSION {
+                known.seen = release::VERSION.into();
+                let _ = write_json(&memo, &known);
+            }
             app.manage(App {
-                home,
+                places,
                 found: Mutex::new(found),
                 own: Mutex::default(),
                 preview: Mutex::default(),
                 queue: Queue::start(),
-                settings,
+                settings: config.join("settings.json"),
                 updating: Mutex::default(),
+                rebuilding: Mutex::default(),
+                memo,
+                downloads: data.join("updates"),
+                session: config.join("session.json"),
+                is_updated,
+                release: Mutex::default(),
+                setup: Mutex::default(),
+            });
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                if is_outdated {
+                    rebuild_tracers(&handle);
+                } else {
+                    update::clean(&handle.state::<App>().places);
+                }
+                release::clean_replaced(&program);
             });
             Ok(())
         })
@@ -344,7 +598,7 @@ fn main() {
                 while app.queue.is_busy() && start.elapsed() < Duration::from_secs(5) {
                     thread::sleep(Duration::from_millis(20));
                 }
-                *app.preview.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                *lock(&app.preview) = None;
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -367,6 +621,13 @@ fn main() {
             update_tracers,
             load_settings,
             save_settings,
+            about,
+            save_memo,
+            look_for_update,
+            download_update,
+            install_update,
+            take_session,
+            open_release_page,
             first_files
         ])
         .run(tauri::generate_context!());

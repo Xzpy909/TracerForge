@@ -1,4 +1,5 @@
 /* Which tracers are in use, and which an update would get. */
+import { listen } from '@tauri-apps/api/event';
 import * as api from './api.ts';
 import type { Versions } from './api.ts';
 import { newTracers } from './tracers.ts';
@@ -13,12 +14,26 @@ export class Updater {
   error = $state('');
   isUpdated = $state(false);
   rebuilding = $state.raw<Versions>({});
+  /** Why the tracers could not be built again after an update of TracerForge. */
+  rebuildError = $state('');
   isRebuilding = $derived(Object.keys(this.rebuilding).length > 0);
   fresh = $derived(newTracers(this.sources, this.versions, this.latest));
   #onUpdate: () => Promise<void>;
 
   constructor(onUpdate: () => Promise<void>) {
     this.#onUpdate = onUpdate;
+  }
+
+  /** After an update of TracerForge, newer tracers are built again for it. */
+  async start() {
+    await listen('tracers', async () => {
+      try {
+        this.#show(await api.tracers());
+        if (!this.isRebuilding) await this.#onUpdate();
+      } catch (error) {
+        this.error = String(error);
+      }
+    });
   }
 
   /** Shows what is in use, then looks for something newer. */
@@ -64,10 +79,11 @@ export class Updater {
     this.doing = 'nothing';
   }
 
-  #show({ canUpdate, sources, versions, rebuilding }: api.Tracers) {
+  #show({ canUpdate, sources, versions, rebuilding, rebuildError }: api.Tracers) {
     this.canUpdate = canUpdate;
     this.sources = sources;
     this.versions = versions;
     this.rebuilding = rebuilding;
+    this.rebuildError = rebuildError;
   }
 }

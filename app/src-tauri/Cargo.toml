@@ -16,11 +16,17 @@ path = "src/main.rs"
 tauri-build = "2"
 
 [dependencies]
+base64 = "0.22"
+opener = "0.9"
+# The same one that ureq uses for its connections. It checks the signatures of updates.
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tempfile = "3"
 tracerforge-shared = { path = "../../crates/shared" }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [features]
 # Uses the built pages instead of a server that builds them on the fly.

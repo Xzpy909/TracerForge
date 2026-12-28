@@ -75,6 +75,8 @@ impl Queue {
             if list.is_running {
                 let is_new = |entry: &&Entry| entry.control.status().phase == Phase::Waiting;
                 if let Some(entry) = list.entries.iter().find(is_new) {
+                    // From now on it is not one that waits.
+                    entry.control.update(|status| status.phase = Phase::Reading);
                     return (
                         entry.job.clone(),
                         entry.tools.clone(),
@@ -101,6 +103,14 @@ impl Queue {
         });
         self.changed.notify_all();
         id
+    }
+
+    /// The jobs that have not started, with their numbers.
+    pub fn waiting(&self) -> Vec<(u64, Job)> {
+        let list = self.list();
+        let is_new = |entry: &&Entry| entry.control.status().phase == Phase::Waiting;
+        let waiting = list.entries.iter().filter(is_new);
+        waiting.map(|entry| (entry.id, entry.job.clone())).collect()
     }
 
     /// Gives the jobs that have not started the new tracers. A program that the
@@ -157,6 +167,18 @@ impl Queue {
             let phase = entry.control.status().phase;
             phase != Phase::Waiting && !is_over(phase)
         })
+    }
+
+    /// Starts no more jobs, unless one runs already. Then nothing changes.
+    pub fn rest(&self) -> bool {
+        let mut list = self.list();
+        let is_idle = |entry: &Entry| {
+            let phase = entry.control.status().phase;
+            phase == Phase::Waiting || is_over(phase)
+        };
+        let is_idle = list.entries.iter().all(is_idle);
+        list.is_running &= !is_idle;
+        is_idle
     }
 
     pub fn control(&self, id: u64) -> Option<Arc<Control>> {

@@ -3,6 +3,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { ask } from '@tauri-apps/plugin-dialog';
+  import { installUpdate } from './lib/api.ts';
   import { app, isOver, secondsLeft } from './lib/app.svelte.ts';
   import { ENCODER_NAMES } from './lib/encoders.ts';
   import { clock, duration, frameRate } from './lib/format.ts';
@@ -40,10 +41,18 @@
         if (payload.type === 'drop') void app.openFiles(payload.paths);
       }),
       getCurrentWindow().onCloseRequested(async (event) => {
-        if (!app.activeJob) return;
-        const question = `${app.activeJob.name} is not finished. Close anyway?`;
-        const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
-        if (!isSure) event.preventDefault();
+        if (app.activeJob) {
+          const question = `${app.activeJob.name} is not finished. Close anyway?`;
+          const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
+          if (!isSure) return event.preventDefault();
+        }
+        if (!app.releases.installsAtEnd) return;
+        try {
+          // This also closes the window.
+          await installUpdate(null);
+        } catch {
+          // Then the next start finds the update again.
+        }
       }),
     ];
     return () => waiting.forEach((listener) => void listener.then((stop) => stop()));
@@ -65,7 +74,7 @@
 
   // An update that waits for the jobs starts when the last one is finished.
   $effect(() => {
-    if (app.releases.isAfterJobs && !app.hasWork) void app.releases.go();
+    if (app.releases.isAfterJobs && !app.isBusy) void app.releases.go();
   });
 
   function key(event: KeyboardEvent) {

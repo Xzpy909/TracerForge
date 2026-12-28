@@ -1,9 +1,10 @@
 //! Updates the tracers without the window: `update HOME [TRACER=SOURCE …]`. HOME is
 //! the folder with the programs, and a source is a branch, a commit or a folder.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::{env, process};
 
+use tracerforge_shared::update::Places;
 use tracerforge_shared::{program, update};
 
 fn main() {
@@ -16,7 +17,8 @@ fn main() {
         let (name, source) = argument.split_once('=')?;
         Some((name.to_owned(), source.to_owned()))
     });
-    let result = update::update(Path::new(&home), &wanted.collect())
+    let places = Places::in_one(PathBuf::from(home));
+    let result = update::update(&places, &wanted.collect())
         .and_then(|tools| Ok((program::versions(&tools)?, tools)));
     match result {
         Ok((versions, tools)) => {

@@ -1,19 +1,30 @@
 /* New versions of TracerForge itself. `tracers.svelte.ts` is about the tracers. */
 import { listen } from '@tauri-apps/api/event';
 import * as api from './api.ts';
-import type { Release, UpdateChoices } from './api.ts';
+import type { Release, UpdateMemo } from './api.ts';
+import type { Session } from './session.ts';
 
 const DELAY = 5000;
-const DAY = 24 * 3600 * 1000;
+const HOUR = 3600 * 1000;
+const DAY = 24 * HOUR;
 
 type Phase = 'nothing' | 'available' | 'downloading' | 'ready' | 'failed' | 'updated';
 
 export class AppUpdater {
   version = $state('');
+  /** Whether updates can be looked for at all. */
+  canLook = $state(false);
   /** A copy that the installer did not make only tells that there is something new. */
   isInstalled = $state(false);
   ownNotes = $state.raw<string[]>([]);
-  choices = $state<UpdateChoices>({ looks: true, when: 'ask', looked: 0, skipped: '' });
+  choices = $state<UpdateMemo>({
+    looks: true,
+    when: 'ask',
+    looked: 0,
+    found: '',
+    skipped: '',
+    seen: '',
+  });
   phase = $state<Phase>('nothing');
   release = $state.raw<Release | null>(null);
   /** The part of the download that is there, from 0 to 1. */
@@ -28,30 +39,43 @@ export class AppUpdater {
   /** Install it when the window is closed. */
   isForLater = $state(false);
   #isWanted = false;
-  #hasJob: () => boolean;
+  #isBusy: () => boolean;
+  #session: () => Session;
 
   hasNew = $derived(this.phase !== 'nothing' && this.phase !== 'updated');
 
-  constructor(hasJob: () => boolean) {
-    this.#hasJob = hasJob;
+  constructor(isBusy: () => boolean, session: () => Session) {
+    this.#isBusy = isBusy;
+    this.#session = session;
   }
 
   async start() {
     const about = await api.about();
     this.version = about.version;
+    this.canLook = about.canLook;
     this.isInstalled = about.isInstalled;
     this.ownNotes = about.notes;
-    this.choices = about.choices;
+    this.choices = about.memo;
     if (about.isUpdated) this.phase = 'updated';
     void listen<number>('update', ({ payload }) => (this.done = payload));
-    setTimeout(() => {
-      if (this.choices.looks && Date.now() - this.choices.looked > DAY) void this.look(false);
-    }, DELAY);
+    if (!this.canLook) return;
+    const look = (isDue: boolean) => {
+      if (this.choices.looks && isDue) void this.look(false);
+    };
+    const isDue = () => Date.now() - this.choices.looked > DAY;
+    setTimeout(() => look(about.isKnown || isDue()), DELAY);
+    // The program can be open for days.
+    setInterval(() => look(isDue()), HOUR);
   }
 
-  async choose(choices: Partial<UpdateChoices>) {
+  async choose(choices: Partial<UpdateMemo>) {
     Object.assign(this.choices, choices);
-    await api.saveUpdateChoices($state.snapshot(this.choices));
+    if (choices.when && this.phase === 'ready') this.isForLater = choices.when === 'close';
+    try {
+      await api.saveMemo($state.snapshot(this.choices));
+    } catch {
+      // It counts until the program ends, which is better than no update.
+    }
   }
 
   async look(isAsked: boolean) {
@@ -60,7 +84,7 @@ export class AppUpdater {
     this.answer = '';
     try {
       const release = await api.lookForUpdate();
-      await this.choose({ looked: Date.now() });
+      await this.choose({ looked: Date.now(), found: release?.version ?? '' });
       if (!release) this.answer = 'This is the newest version.';
       else if (isAsked || release.version !== this.choices.skipped) await this.#offer(release);
     } catch {
@@ -70,6 +94,7 @@ export class AppUpdater {
   }
 
   async #offer(release: Release) {
+    if (this.phase === 'ready' && this.release?.version === release.version) return;
     this.release = release;
     this.isHidden = false;
     this.phase = 'available';
@@ -81,7 +106,10 @@ export class AppUpdater {
     this.done = 0;
     try {
       await api.downloadUpdate();
+      // Somebody can have skipped it by now.
+      if (this.phase !== 'downloading') return;
       this.phase = 'ready';
+      this.isForLater ||= this.choices.when === 'close';
       if (this.#isWanted) await this.go();
     } catch (error) {
       this.error = String(error);
@@ -98,12 +126,13 @@ export class AppUpdater {
       return this.#download();
     }
     if (this.phase !== 'ready') return;
-    if (this.#hasJob()) {
+    if (this.#isBusy()) {
       this.isAfterJobs = true;
       return;
     }
+    this.isAfterJobs = false;
     try {
-      await api.installUpdate();
+      await api.installUpdate(this.#session());
     } catch (error) {
       this.error = String(error);
       this.phase = 'failed';
@@ -112,8 +141,13 @@ export class AppUpdater {
 
   later() {
     this.isAfterJobs = false;
-    this.isForLater = this.isInstalled;
-    this.isHidden = !this.isInstalled;
+    this.isForLater = this.isInstalled && ['downloading', 'ready'].includes(this.phase);
+    this.isHidden = !this.isForLater;
+  }
+
+  /** Whether closing the window installs an update. */
+  get installsAtEnd() {
+    return this.isForLater && this.phase === 'ready';
   }
 
   skip() {

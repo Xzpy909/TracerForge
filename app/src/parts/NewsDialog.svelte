@@ -35,7 +35,7 @@
     if (!releases.isInstalled) return 'Download';
     if (releases.phase === 'downloading') return 'Downloading';
     if (releases.phase === 'failed') return 'Try again';
-    if (app.activeJob) return 'Update after the jobs';
+    if (app.isBusy) return 'Update after the jobs';
     return releases.phase === 'ready' ? 'Restart and update' : 'Update';
   });
 

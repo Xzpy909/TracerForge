@@ -17,6 +17,7 @@ import {
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
+import { addedFiles, restoreTracks } from '../src/lib/session.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 import { newTracers } from '../src/lib/tracers.ts';
 
@@ -209,4 +210,22 @@ test('finds tracers to update', () => {
   assert.deepEqual(newTracers(sources, versions, versions), ['mkv-tracer']);
   const latest = { ...versions, 'av1-tracer': 'd' };
   assert.deepEqual(newTracers(sources, versions, latest), ['av1-tracer', 'mkv-tracer']);
+});
+
+test('brings tracks back after an update', () => {
+  const info = (index: number, file?: string) =>
+    ({ index, file, kind: 'subtitle', codec: 'SRT', language: 'eng', canConvert: true }) as TrackInfo;
+  const added = 'D:\\Moonforge.srt';
+  const file = { tracks: [info(1), info(0, added), info(1, added), info(2)] } as FileInfo;
+  assert.deepEqual(addedFiles(file), [added]);
+  const tracks = file.tracks.map(newTrack);
+  const named = { ...tracks[0], name: 'Calypso', isKept: false };
+  // The second one of the added file had been removed, and the last one is new in the video.
+  const saved: [string, typeof named][] = [
+    [trackKey(file.tracks[0]), named],
+    [trackKey(file.tracks[1]), tracks[1]],
+  ];
+  const back = restoreTracks(file, tracks, saved);
+  assert.deepEqual(back.file.tracks, [file.tracks[0], file.tracks[1], file.tracks[3]]);
+  assert.deepEqual(back.tracks, [named, tracks[1], tracks[3]]);
 });

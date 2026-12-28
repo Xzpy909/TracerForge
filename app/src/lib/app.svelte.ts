@@ -17,6 +17,7 @@ import {
 import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { AppUpdater } from './updates.svelte.ts';
+import type { Session } from './session.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
 
 const VIDEOS =
@@ -68,7 +69,10 @@ class App {
   programs = $state<Programs | null>(null);
   ownPrograms = $state<Partial<Programs>>({});
   updater = new Updater(() => this.refreshPrograms());
-  releases = new AppUpdater(() => this.activeJob !== null);
+  releases = new AppUpdater(
+    () => this.isBusy,
+    () => this.session,
+  );
   #isLoaded = false;
 
   jobs = $state<JobState[]>([]);
@@ -86,6 +90,9 @@ class App {
 
   hasWork = $derived(this.jobs.some((job) => !isOver(job)));
 
+  /** Whether a job runs, or the next one is about to. */
+  isBusy = $derived(this.activeJob !== null || (this.isRunning && this.hasWork));
+
   async start() {
     const saved = (await api.loadSettings()) as Partial<
       Pick<App, EntryList | 'ownPrograms' | 'template'>
@@ -97,6 +104,9 @@ class App {
     await this.choosePrograms(saved?.ownPrograms ?? {});
     this.#isLoaded = true;
     await this.releases.start();
+    void this.updater.start();
+    const before = await api.takeSession();
+    if (before) await this.#restore(...before);
     await this.openFiles(await api.firstFiles());
   }
 
@@ -149,7 +159,7 @@ class App {
   }
 
   async addSubtitles(project: Project, paths: string[]) {
-    this.message = '';
+    if (paths.length) this.message = '';
     for (const path of withoutPairs(paths)) {
       try {
         project.addTracks(await api.openSubtitles(path));
@@ -179,19 +189,50 @@ class App {
         this.select(known);
         continue;
       }
-      this.opening = { name: path.split(/[\\/]/).pop() ?? path, done: 0 };
-      try {
-        const file = await api.openFile(path);
-        const project = new Project(file, template ?? firstTemplates()[0]);
-        this.projects.push(project);
-        this.select(project);
-        this.message = '';
-        void this.#findBars(project);
-      } catch (error) {
-        this.message = `${this.opening.name}: ${error}`;
-      }
-      this.opening = null;
+      const project = await this.#openVideo(path, template ?? firstTemplates()[0]);
+      if (!project) continue;
+      this.select(project);
+      this.message = '';
     }
+  }
+
+  async #openVideo(path: string, template: Template): Promise<Project | null> {
+    this.opening = { name: baseName(path), done: 0 };
+    let project: Project | null = null;
+    try {
+      project = new Project(await api.openFile(path), template);
+      this.projects.push(project);
+      void this.#findBars(project);
+    } catch (error) {
+      this.message = `${baseName(path)}: ${error}`;
+    }
+    this.opening = null;
+    return project;
+  }
+
+  /** What an update brings back. */
+  get session(): Session {
+    return {
+      page: this.page,
+      projects: this.projects.map(({ saved }) => saved),
+      current: this.current?.file.path ?? null,
+      jobSources: [...this.jobSources],
+    };
+  }
+
+  async #restore({ page, projects, current, jobSources }: Session, jobs: Record<number, number>) {
+    for (const [old, source] of jobSources) {
+      if (old in jobs) this.jobSources.set(jobs[old], source);
+    }
+    await this.refresh();
+    for (const saved of projects) {
+      const project = await this.#openVideo(saved.path, firstTemplates()[0]);
+      if (!project) continue;
+      await this.addSubtitles(project, saved.added);
+      project.restore(saved);
+      if (!this.current || saved.path === current) this.select(project);
+    }
+    this.page = page;
   }
 
   async #findBars(project: Project) {

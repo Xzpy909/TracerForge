@@ -11,6 +11,7 @@
   ] as const;
 
   const about = $derived.by(() => {
+    if (!releases.canLook) return 'This copy cannot look for updates.';
     if (releases.isLooking) return 'Looking for updates…';
     if (releases.hasNew) return `Version ${releases.release?.version} is out.`;
     if (releases.answer) return releases.answer;
@@ -22,12 +23,13 @@
   const isBusy = $derived(updater.doing !== 'nothing' || updater.isRebuilding);
 
   const state = $derived.by(() => {
-    const { doing, error, fresh, latest, isUpdated, canUpdate } = updater;
+    const { doing, error, fresh, latest, isUpdated, canUpdate, rebuildError } = updater;
     if (updater.isRebuilding) return `Building your ${Object.keys(updater.rebuilding).join(' and ')} again for ${releases.version}. New jobs use those of the release until then.`;
     if (doing === 'checking') return 'Looking for new versions…';
     if (doing === 'building') return 'Building. The first time takes a few minutes.';
     if (isUpdated) return 'Updated. The preview and new jobs use these versions now.';
     if (!canUpdate) return 'The code of the tracers is not in the folder of TracerForge.';
+    if (rebuildError && !error) return 'Your tracers could not be built again for this version, so those of the release are in use.';
     if (!latest) return '';
     if (error) return 'Nothing was replaced. To leave one tracer out, enter the commit in use as its source.';
     if (!fresh.length) return 'All tracers are up to date.';
@@ -47,7 +49,7 @@
       {#if releases.hasNew}
         <button class="main" onclick={() => (app.dialog = { name: 'news' })}>Show the update</button>
       {:else}
-        <button disabled={releases.isLooking} onclick={() => releases.look(true)}>Look now</button>
+        <button disabled={releases.isLooking || !releases.canLook} onclick={() => releases.look(true)}>Look now</button>
       {/if}
     </div>
     <div class="choices">
@@ -112,8 +114,8 @@
       </p>
     {/if}
   </div>
-  {#if updater.error}
-    <pre class="mono selectable">{updater.error}</pre>
+  {#if updater.error || updater.rebuildError}
+    <pre class="mono selectable">{updater.error || updater.rebuildError}</pre>
   {/if}
   <footer>
     <span class="muted grow" role="status">{state}</span>
