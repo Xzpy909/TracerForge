@@ -84,6 +84,30 @@ export function countLanguages(tracks: Track[]): { code: string; all: number; ke
   return [...counts.values()];
 }
 
+/** The languages to keep of each kind of track. All, if there are none given. */
+export type Languages = Partial<Record<TrackInfo['kind'], string[]>>;
+
+/** The languages of a kind that are kept now. */
+export function keptLanguages(file: FileInfo, tracks: Track[], kind: TrackInfo['kind']): string[] {
+  const kept = tracks.filter((track, place) => track.isKept && file.tracks[place].kind === kind);
+  return countLanguages(kept).map(({ code }) => code);
+}
+
+/** Keeps only some languages. A video whose sound has none of them keeps all of
+    it, because it would be silent otherwise. */
+export function keepLanguages(file: FileInfo, tracks: Track[], languages: Languages) {
+  for (const kind of ['audio', 'subtitle'] as const) {
+    const wanted = languages[kind];
+    if (!wanted) continue;
+    const usable = tracks.filter(
+      (_, place) => file.tracks[place].kind === kind && actions(file.tracks[place]).length,
+    );
+    const isFound = usable.some(({ language }) => wanted.includes(language));
+    const keepsAll = kind === 'audio' && wanted.length > 0 && !isFound;
+    for (const track of usable) track.isKept = keepsAll || wanted.includes(track.language);
+  }
+}
+
 /** What can be done with a track. Nothing, if it cannot be read. */
 export function actions(track: TrackInfo): Action[] {
   return [

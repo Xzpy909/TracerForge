@@ -4,6 +4,7 @@ import {
   type Container,
   type Track,
   containerJob,
+  keepLanguages,
   newContainer,
   newTrack,
 } from './container.ts';
@@ -71,6 +72,7 @@ export class Project {
     this.values = { ...template.values };
     this.profile = null;
     this.container.isMp4 = template.isMp4;
+    keepLanguages(this.file, this.tracks, template.languages ?? {});
   }
 
   get last() {

@@ -2,6 +2,7 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from './api.ts';
 import type { JobState, Programs } from './api.ts';
+import { type Languages, keptLanguages } from './container.ts';
 import type { MenuItem } from './menu.ts';
 import {
   type Entry,
@@ -189,6 +190,24 @@ class App {
     this.current?.use(template);
   }
 
+  /** Whether new files start with the languages that are kept now. */
+  remembersLanguages(kind: keyof Languages): boolean {
+    const template = this.templates.find(({ id }) => id === this.template);
+    const known = template?.languages?.[kind];
+    if (!known || !this.current) return false;
+    const kept = keptLanguages(this.current.file, this.current.tracks, kind);
+    return kept.length === known.length && kept.every((code) => known.includes(code));
+  }
+
+  /** Writes them into the template, or forgets them. */
+  rememberLanguages(kind: keyof Languages, isWanted: boolean) {
+    const template = this.templates.find(({ id }) => id === this.template);
+    if (!template || !this.current) return;
+    const { [kind]: _, ...others } = template.languages ?? {};
+    const kept = keptLanguages(this.current.file, this.current.tracks, kind);
+    template.languages = isWanted ? { ...others, [kind]: kept } : others;
+  }
+
   /** Puts what is set now at the end of a list. */
   keep(list: EntryList) {
     const project = this.current;
@@ -205,7 +224,15 @@ class App {
       this.filterPresets.push({ id, group: '', name: 'New preset', filters });
     } else {
       const { isMp4 } = project.container;
-      this.templates.push({ id, group: '', name: 'New template', encoder, values, filters, isMp4 });
+      const { file, tracks } = project;
+      const languages: Languages = {};
+      for (const kind of ['audio', 'subtitle'] as const) {
+        // Keeping everything means that languages do not matter.
+        const isAll = tracks.every(({ isKept }, i) => isKept || file.tracks[i].kind !== kind);
+        if (!isAll) languages[kind] = keptLanguages(file, tracks, kind);
+      }
+      const name = 'New template';
+      this.templates.push({ id, group: '', name, encoder, values, filters, isMp4, languages });
       this.template = id;
     }
     this.dialog = { name: 'entries', list };

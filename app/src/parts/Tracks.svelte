@@ -22,6 +22,7 @@
   const groups = $derived(
     (['audio', 'subtitle'] as const)
       .map((kind) => ({
+        kind,
         name: kind === 'audio' ? 'Audio' : 'Subtitles',
         rows: rows.filter(({ info }) => info.kind === kind),
       }))
@@ -55,21 +56,31 @@
     return codes.length > 4 ? `${codes.length} languages` : codes.join(', ');
   }
 
-  const languageItems = (list: Row[]) => (): MenuItem[] => {
+  const languageItems = (kind: 'audio' | 'subtitle', list: Row[]) => (): MenuItem[] => {
     const usable = list.filter(({ isUsable }) => isUsable);
-    return countLanguages(usable.map(({ track }) => track)).map(({ code, all, kept }) => ({
+    const items = countLanguages(usable.map(({ track }) => track)).map(({ code, all, kept }): MenuItem => ({
       text: languages(code).find(([known]) => known === code)?.[1] ?? code,
       note: all > 1 ? `${kept}/${all}` : '',
       isTicked: kept === all,
       staysOpen: true,
       run: () => keep(usable.filter(({ track }) => track.language === code), kept < all),
     }));
+    const isRemembered = app.remembersLanguages(kind);
+    const remember: MenuItem = {
+      text: 'Use for new files',
+      hasLine: true,
+      isTicked: isRemembered,
+      isDisabled: !app.templates.some(({ id }) => id === app.template),
+      staysOpen: true,
+      run: () => app.rememberLanguages(kind, !isRemembered),
+    };
+    return [...items, remember];
   };
 </script>
 
 {#if groups.length}
   <section class={{ tall: isTall && hasMany }}>
-    {#each groups as { name, rows }, place (name)}
+    {#each groups as { kind, name, rows }, place (name)}
       {const kept = $derived(keptOf(rows))}
       {const usable = $derived(rows.filter(({ isUsable }) => isUsable).length)}
       <div class="group">
@@ -92,7 +103,7 @@
           <span class="mono muted">{kept.length} of {rows.length}</span>
           <span class="mono muted cut grow">{rows.length > 1 ? summary(kept) : ''}</span>
           {#if rows.length > 1}
-            <button class="link" onclick={(event) => app.showMenu(event, languageItems(rows))}>
+            <button class="link" onclick={(event) => app.showMenu(event, languageItems(kind, rows))}>
               Languages
             </button>
           {/if}

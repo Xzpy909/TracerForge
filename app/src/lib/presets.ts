@@ -1,5 +1,6 @@
 /* What the program offers at the first start. All of it can be changed. */
 import type { EncoderId } from './api.ts';
+import type { Languages } from './container.ts';
 import type { Values } from './encoders.ts';
 
 /** An entry in a menu that people can edit. */
@@ -30,6 +31,7 @@ export interface Template extends Entry {
   encoder: EncoderId;
   values: Values;
   isMp4: boolean;
+  languages?: Languages;
 }
 
 const sorted = (values: object) => JSON.stringify(Object.entries(values).sort());

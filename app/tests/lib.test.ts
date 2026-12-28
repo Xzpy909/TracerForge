@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countLanguages, newTrack } from '../src/lib/container.ts';
+import type { FileInfo } from '../src/lib/api.ts';
+import { countLanguages, keepLanguages, keptLanguages, newTrack } from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
@@ -84,6 +85,24 @@ test('counts the languages of tracks', () => {
     { code: 'und', all: 1, kept: 1 },
   ]);
   assert.equal(newTrack({ ...info, language: null, canCopy: false }).isKept, false);
+
+  const infos = ['jpn', 'eng', 'eng', 'hun'].map((language, i) => ({
+    ...info,
+    language,
+    kind: i < 2 ? ('audio' as const) : ('subtitle' as const),
+  }));
+  const file = { tracks: infos } as FileInfo;
+  const keep = (languages: Parameters<typeof keepLanguages>[2]) => {
+    const tracks = infos.map(newTrack);
+    keepLanguages(file, tracks, languages);
+    return tracks.map(({ isKept }) => isKept);
+  };
+  assert.deepEqual(keep({}), [true, true, true, true]);
+  assert.deepEqual(keep({ audio: ['jpn'], subtitle: ['hun'] }), [true, false, false, true]);
+  // Nothing fits, but only sound is needed.
+  assert.deepEqual(keep({ audio: ['fra'], subtitle: ['fra'] }), [true, true, false, false]);
+  assert.deepEqual(keep({ audio: [] }), [false, false, true, true]);
+  assert.deepEqual(keptLanguages(file, infos.map(newTrack), 'subtitle'), ['eng', 'hun']);
 });
 
 test('forgets values that change nothing', () => {
