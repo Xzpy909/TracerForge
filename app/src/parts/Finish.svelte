@@ -3,6 +3,7 @@
   import { save } from '@tauri-apps/plugin-dialog';
   import { exists } from '../lib/api.ts';
   import { app } from '../lib/app.svelte.ts';
+  import { fitsMp4 } from '../lib/container.ts';
   import { isEightBit, lacksBitrate, withTenBits } from '../lib/encoders.ts';
   import type { Project } from '../lib/project.svelte.ts';
 
@@ -31,9 +32,7 @@
       return { text: `${program} was not found.`, button: 'Find', act, isBlocking: true };
     }
     if (lacksBitrate(encoder, values)) return { text: 'Set a bitrate.', isBlocking: true };
-    const isLeft = tracks.some(
-      (track, place) => track.isKept && track.action === 'Copy' && !file.tracks[place].fitsMp4,
-    );
+    const isLeft = tracks.some((track, place) => track.isKept && !fitsMp4(track, file.tracks[place]));
     if (container.isMp4 && isLeft) {
       const act = () => (container.isMp4 = false);
       return { text: 'Some tracks need MKV.', button: 'Use MKV', act, isBlocking: true };

@@ -12,7 +12,8 @@ use opus_tracer::{
     OpusHead,
 };
 use tracerforge_media::{
-    AudioDecoder, AudioFormat, Codec, Resampler, Sound, Source, Speaker, Stream, StreamKind,
+    AudioDecoder, AudioFormat, Codec, Mixer, Resampler, Sound, SoundCodec, Source, Speaker, Stream,
+    StreamKind, alac_settings,
 };
 
 use crate::parts::Parts;
@@ -39,11 +40,13 @@ pub fn copied(stream: &Stream) -> Result<Track, String> {
         StreamKind::Subtitle => Look::Subtitle,
         _ => return Err(format!("{name} cannot be copied")),
     };
+    let config = stream.config.as_deref();
     Ok(Track {
-        config: stream
-            .config
-            .as_deref()
-            .and_then(|config| mkv_config(stream.codec, config)),
+        config: match codec_id {
+            // This has all that there is to know about the sound.
+            "A_MS/ACM" => config.map(<[u8]>::to_vec),
+            _ => config.and_then(|config| mkv_config(stream.codec, config)),
+        },
         delay: stream.delay,
         pre_roll: stream.pre_roll,
         ..Track::new(codec_id, look)
@@ -66,8 +69,10 @@ fn mkv_config(codec: Codec, config: &[u8]) -> Option<Vec<u8>> {
             Some(head)
         }
         Codec::Flac if !config.starts_with(b"fLaC") => Some([b"fLaC", config.get(4..)?].concat()),
+        Codec::Sound(SoundCodec::Alac) => alac_settings(config).map(<[u8]>::to_vec),
+        Codec::Sound(SoundCodec::Vorbis) => Some(config.to_vec()),
         // Boxes such as `dac3` have no place there.
-        Codec::Other => None,
+        Codec::Sound(_) | Codec::Other => None,
         _ => Some(config.to_vec()),
     }
 }
@@ -110,12 +115,22 @@ pub fn copy(path: &Path, stream: &Stream, parts: Parts, delay: i64) -> Result<Sa
                 if let Some(place) = parts.place(middle) {
                     waiting.push(sample(place + time - middle, duration));
                 }
+            } else if duration == 0 {
+                // It lasts until something else comes.
+                waiting.extend(parts.place(time).map(|place| sample(place, 0)));
             } else {
                 waiting.extend(parts.pieces(time, duration).map(|(t, d)| sample(t, d)));
                 waiting.reverse();
             }
         }
     })))
+}
+
+/// The nearest sample to a time. Times are rounded down to whole nanoseconds, so
+/// cutting off the rest would often give the one before.
+fn in_samples(time: i64, rate: i64) -> i64 {
+    let second = i128::from(SECOND);
+    (i128::from(time) * i128::from(rate) + second / 2).div_euclid(second) as i64
 }
 
 /// Decodes a track and encodes it again. The result waits in a file.
@@ -137,23 +152,32 @@ pub fn convert(
     let mut store = Some(store);
     // Where the next sound is expected, in samples.
     let mut position: Option<i64> = None;
-    loop {
+    // Where the sound starts, if it comes out of the decoder later.
+    let mut first_time: Option<i64> = None;
+    let mut is_over = false;
+    while !is_over {
         if is_cancelled.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
         let packet = match source.next_packet() {
-            Ok(Some(packet)) => packet,
-            Ok(None) => break,
+            Ok(Some(packet)) => Some(packet),
+            Ok(None) => None,
             Err(error) if error.is_final => return Err(error.to_string()),
             Err(_) => continue,
         };
-        // Silence stands in for what is damaged.
-        let Ok(sound) = decoder.decode(&packet.data) else {
+        is_over = packet.is_none();
+        let sound = match &packet {
+            // Silence stands in for what is damaged.
+            Some(packet) => decoder.decode(&packet.data).ok(),
+            None => decoder.finish(),
+        };
+        let time = packet.as_ref().and_then(|packet| packet.time);
+        if decoder.slack() > 0 && first_time.is_none() {
+            first_time = time;
+        }
+        let Some(sound) = sound.filter(|sound| !sound.is_empty()) else {
             continue;
         };
-        if sound.is_empty() {
-            continue;
-        }
         let rate = i64::from(sound.sample_rate);
         if encoder.is_none() {
             let store = store.take().expect("there is only one first sound");
@@ -161,23 +185,30 @@ pub fn convert(
             encoder = Some((Encoder::new(target, stream, &sound, store)?, line));
         }
         let (encoder, line) = encoder.as_mut().expect("there is one now");
-        if sound.sample_rate != encoder.rate || sound.speakers.len() != encoder.order.len() {
-            return Err("the sound changes its format inside the track".into());
+        if sound.sample_rate != encoder.rate {
+            return Err("the sound changes its sample rate inside the track".into());
         }
-        let in_samples =
-            |time: i64| (i128::from(time) * i128::from(rate) / i128::from(SECOND)) as i64;
-        let stated = packet.time.map(in_samples);
+        encoder.fit(&sound.speakers)?;
+        let in_samples = |time: i64| in_samples(time, rate);
+        let stated = time.map(in_samples);
         // Times in files are rounded, so only a real gap counts.
+        let tolerance = in_samples(decoder.slack()).max(rate / 20);
         let start = match (position, stated) {
-            (Some(position), Some(stated)) if (position - stated).abs() > rate / 20 => stated,
+            (Some(position), Some(stated)) if (position - stated).abs() > tolerance => stated,
             (Some(position), _) => position,
-            (None, stated) => stated.unwrap_or(0),
+            (None, stated) => first_time.map(in_samples).or(stated).unwrap_or(0),
         };
         let length = sound.len() as i64;
         position = Some(start + length);
-        let shown = in_samples(packet.shown.start).max(start)
-            ..in_samples(packet.shown.end).min(start + length - in_samples(packet.trim_end));
-        let channels = encoder.order.len();
+        let end = start + length;
+        let shown = match &packet {
+            Some(packet) => {
+                in_samples(packet.shown.start).max(start)
+                    ..in_samples(packet.shown.end).min(end - in_samples(packet.trim_end))
+            }
+            None => start.max(0)..end,
+        };
+        let channels = sound.speakers.len();
         line.pieces(shown, |silence, range| {
             encoder.silence(silence)?;
             let range = (range.start - start) as usize..(range.end - start) as usize;
@@ -198,7 +229,7 @@ struct Line {
 
 impl Line {
     fn new(parts: &Parts, delay: i64, rate: i64) -> Line {
-        let samples = |time: i64| (i128::from(time) * i128::from(rate) / i128::from(SECOND)) as i64;
+        let samples = |time: i64| in_samples(time, rate);
         let parts = parts.iter().map(|part| {
             let start = samples(part.start);
             // The length decides, so that all of them fit together.
@@ -236,8 +267,15 @@ impl Line {
 struct Encoder {
     /// The sample rate of the input.
     rate: u32,
-    /// Which channel of the input comes next in the output.
-    order: Vec<usize>,
+    /// The speakers of the output. Empty, if nobody knows them.
+    layout: Vec<Speaker>,
+    /// The speakers of the input at the moment.
+    input: Vec<Speaker>,
+    /// Which channel of the input comes next in the output. Silence takes the
+    /// place of those that are missing.
+    order: Vec<Option<usize>>,
+    /// Makes the channels fit if there are others than at the start.
+    mixer: Option<Mixer>,
     resampler: Resampler,
     kind: Kind,
     store: Store,
@@ -281,6 +319,28 @@ const OPUS_RATE: u32 = 48000;
 const OPUS_FRAME: usize = 960;
 const FLAC_BLOCK: i64 = 4096;
 
+/// Finds the place of each speaker of a layout among some others, all of which
+/// have to be in the layout.
+fn arrange(from: &[Speaker], layout: &[Speaker]) -> Option<Vec<Option<usize>>> {
+    use Speaker::{BackLeft, BackRight, SideLeft, SideRight};
+    let has = |speaker| from.contains(&speaker);
+    // With only one pair of speakers behind the listener, its name does not
+    // matter.
+    let other_name = |speaker| match speaker {
+        SideLeft if !has(BackLeft) => BackLeft,
+        SideRight if !has(BackRight) => BackRight,
+        BackLeft if !has(SideLeft) => SideLeft,
+        BackRight if !has(SideRight) => SideRight,
+        speaker => speaker,
+    };
+    let renamed: Vec<Speaker> = from.iter().map(|&speaker| other_name(speaker)).collect();
+    [from, &renamed].into_iter().find_map(|from| {
+        let place = |speaker| from.iter().position(|known| known == speaker);
+        let order: Vec<_> = layout.iter().map(place).collect();
+        (order.iter().flatten().count() == from.len()).then_some(order)
+    })
+}
+
 impl Encoder {
     fn new(
         target: Target,
@@ -288,19 +348,23 @@ impl Encoder {
         sound: &Sound,
         store: Store,
     ) -> Result<Encoder, String> {
-        let channels = sound.speakers.len();
-        if channels > 8 {
-            return Err(format!("sound with {channels} channels can only be copied"));
+        let known = sound.speakers.len();
+        if known > 8 {
+            return Err(format!("sound with {known} channels can only be copied"));
         }
-        let (rate, speakers) = match target {
-            Target::Opus(_) => (OPUS_RATE, Speaker::of_opus(channels)),
-            Target::Flac => (sound.sample_rate, Speaker::of_wave(channels)),
+        let (rate, of): (_, fn(usize) -> Vec<Speaker>) = match target {
+            Target::Opus(_) => (OPUS_RATE, Speaker::of_opus),
+            Target::Flac => (sound.sample_rate, Speaker::of_wave),
         };
-        let place = |speaker| sound.speakers.iter().position(|&known| known == speaker);
-        let order: Option<Vec<usize>> = speakers.into_iter().map(place).collect();
-        // Rare layouts keep their order.
-        let order = order.filter(|_| !sound.speakers.contains(&Speaker::Unknown));
-        let order = order.unwrap_or_else(|| (0..channels).collect());
+        // The files know one layout for each number of channels, so rare ones
+        // become part of a larger one.
+        let found = (known..=8).find_map(|channels| {
+            let layout = of(channels);
+            Some((arrange(&sound.speakers, &layout)?, layout))
+        });
+        // Nobody knows where these belong, so they keep their order.
+        let (order, layout) = found.unwrap_or_else(|| ((0..known).map(Some).collect(), Vec::new()));
+        let channels = order.len();
         let bits = stream.audio.as_ref().and_then(|audio| audio.bits);
         let bits = bits
             .filter(|bits| matches!(bits, 16 | 20 | 24))
@@ -359,7 +423,10 @@ impl Encoder {
         };
         Ok(Encoder {
             rate: sound.sample_rate,
+            layout,
+            input: sound.speakers.clone(),
             order,
+            mixer: None,
             resampler: Resampler::new(sound.sample_rate, rate, channels),
             kind,
             store,
@@ -369,8 +436,28 @@ impl Encoder {
         })
     }
 
+    /// Prepares for the channels of the next sound. Television changes them
+    /// between programs.
+    fn fit(&mut self, speakers: &[Speaker]) -> Result<(), String> {
+        if self.input == speakers {
+            return Ok(());
+        }
+        let wave = Speaker::of_wave(self.layout.len());
+        let (order, mixer) = match arrange(speakers, &self.layout) {
+            Some(order) => (Some(order), None),
+            None => (
+                arrange(&wave, &self.layout).filter(|_| !self.layout.is_empty()),
+                Some(Mixer::new(speakers, self.layout.len().max(1))),
+            ),
+        };
+        self.order = order.ok_or("the sound changes its channels inside the track")?;
+        self.mixer = mixer;
+        self.input = speakers.to_vec();
+        Ok(())
+    }
+
     fn silence(&mut self, mut length: i64) -> Result<(), String> {
-        let channels = self.order.len();
+        let channels = self.input.len();
         while length > 0 {
             let now = length.min(i64::from(self.rate));
             self.write(&vec![0.0; now as usize * channels])?;
@@ -380,9 +467,15 @@ impl Encoder {
     }
 
     fn write(&mut self, samples: &[f32]) -> Result<(), String> {
-        let frames = samples.chunks_exact(self.order.len());
+        let mixed = self.mixer.as_ref().map(|mixer| mixer.mix(samples));
+        let channels = match mixed {
+            Some(_) => self.layout.len(),
+            None => self.input.len(),
+        };
+        let frames = mixed.as_deref().unwrap_or(samples).chunks_exact(channels);
         self.received += frames.len() as i64;
-        let sorted = frames.flat_map(|frame| self.order.iter().map(|&channel| frame[channel]));
+        let place = |frame: &[f32], channel: Option<usize>| channel.map_or(0.0, |c| frame[c]);
+        let sorted = frames.flat_map(|frame| self.order.iter().map(move |&c| place(frame, c)));
         let sorted: Vec<f32> = sorted.collect();
         let samples = self.resampler.process(&sorted);
         match &mut self.kind {
@@ -483,7 +576,7 @@ impl Encoder {
         if self.rate != OPUS_RATE {
             // The resampler keeps the last ones until it knows what follows.
             let tail = 27 * self.rate.div_ceil(OPUS_RATE) as usize;
-            self.write(&vec![0.0; tail * channels])?;
+            self.write(&vec![0.0; tail * self.input.len()])?;
         }
         if let Kind::Opus { encoder, waiting } = &mut self.kind {
             let needed = expected + encoder.lookahead() as i64 - self.encoded;
@@ -499,6 +592,37 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arranges_speakers() {
+        use Speaker::*;
+        // As AC-3 has them, for Opus.
+        let from = [
+            FrontLeft,
+            FrontCenter,
+            FrontRight,
+            SideLeft,
+            SideRight,
+            LowFrequency,
+        ];
+        let order = [0, 1, 2, 3, 4, 5].map(Some);
+        assert_eq!(arrange(&from, &Speaker::of_opus(6)).unwrap(), order);
+        let order = [0, 2, 1, 5, 3, 4].map(Some);
+        assert_eq!(arrange(&from, &Speaker::of_wave(6)).unwrap(), order);
+        let from = [FrontLeft, FrontRight, LowFrequency];
+        assert_eq!(arrange(&from, &Speaker::of_wave(3)), None);
+        let order = [Some(0), Some(1), None, Some(2), None, None];
+        assert_eq!(arrange(&from, &Speaker::of_wave(6)).unwrap(), order);
+        assert_eq!(arrange(&[Unknown], &Speaker::of_wave(1)), None);
+    }
+
+    #[test]
+    fn finds_samples() {
+        for sample in (0..500_000).step_by(1024) {
+            assert_eq!(in_samples(sample * SECOND / 48000, 48000), sample);
+        }
+        assert_eq!(in_samples(-7_000_000, 48000), -336);
+    }
 
     #[test]
     fn puts_parts_together() {

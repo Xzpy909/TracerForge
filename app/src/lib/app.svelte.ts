@@ -2,7 +2,8 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from './api.ts';
 import type { JobState, Programs } from './api.ts';
-import { type Languages, keptLanguages } from './container.ts';
+import { type Languages, keptLanguages, withoutPairs } from './container.ts';
+import { baseName } from './format.ts';
 import type { MenuItem } from './menu.ts';
 import {
   type Entry,
@@ -16,6 +17,10 @@ import {
 import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
+
+const VIDEOS =
+  'mkv mp4 m4v mov webm 3gp m2ts mts ts m2t vob mpg mpeg avi divx wmv asf flv f4v ogv ogm mxf dv'.split(' ');
+const SUBTITLES = 'srt ass ssa vtt sup idx sub ttml dfxp smi stl scc lrc'.split(' ');
 
 export type EntryList = 'profiles' | 'filterPresets' | 'templates';
 export type Dialog =
@@ -121,14 +126,48 @@ class App {
     const paths = await open({
       multiple: true,
       filters: [
-        { name: 'Videos', extensions: ['mkv', 'mp4', 'm4v', 'mov', 'webm'] },
+        { name: 'Videos', extensions: VIDEOS },
         { name: 'All files', extensions: ['*'] },
       ],
     });
     if (paths) await this.openFiles(paths);
   }
 
+  async browseSubtitles(project: Project) {
+    const paths = await open({
+      multiple: true,
+      filters: [
+        { name: 'Subtitles', extensions: SUBTITLES },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (paths) await this.addSubtitles(project, paths);
+  }
+
+  async addSubtitles(project: Project, paths: string[]) {
+    this.message = '';
+    for (const path of withoutPairs(paths)) {
+      try {
+        project.addTracks(await api.openSubtitles(path));
+      } catch (error) {
+        this.message = `${baseName(path)}: ${error}`;
+      }
+    }
+  }
+
+  /** Opens videos. Subtitles that come along go to the last of them, or to the
+      one that is open. */
   async openFiles(paths: string[]) {
+    const isSubtitle = (path: string) =>
+      SUBTITLES.includes(path.split('.').pop()?.toLowerCase() ?? '');
+    await this.#openVideos(paths.filter((path) => !isSubtitle(path)));
+    const subtitles = paths.filter(isSubtitle);
+    if (!subtitles.length) return;
+    if (this.current) await this.addSubtitles(this.current, subtitles);
+    else this.message = 'Open a video first, then add its subtitles.';
+  }
+
+  async #openVideos(paths: string[]) {
     const template = this.templates.find(({ id }) => id === this.template) ?? this.templates[0];
     for (const path of paths) {
       const known = this.projects.find((project) => project.file.path === path);

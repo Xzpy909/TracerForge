@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, process, thread};
 
-use tracerforge_engine::{file, job};
+use tracerforge_engine::{file, job, subtitles};
 use tracerforge_shared::job::{Control, Status};
 use tracerforge_shared::program::{GLANCE, News, Order, Reading};
 
@@ -19,9 +19,10 @@ fn main() {
     let result = match words[..] {
         ["versions"] => writeln!(io::stdout(), "{}", env!("TRACERS")),
         ["describe", _] => describe(Path::new(&arguments[1])),
+        ["subtitles", _] => describe_subtitles(Path::new(&arguments[1])),
         ["run"] => run(),
         _ => {
-            eprintln!("tracers versions | describe FILE | run");
+            eprintln!("tracers versions | describe FILE | subtitles FILE | run");
             process::exit(2);
         }
     };
@@ -32,11 +33,19 @@ fn main() {
     }
 }
 
+fn print(reading: &Reading) -> io::Result<()> {
+    let line = serde_json::to_string(reading)?;
+    writeln!(io::stdout(), "{line}")
+}
+
+fn describe_subtitles(path: &Path) -> io::Result<()> {
+    print(&match subtitles::describe(path) {
+        Ok(tracks) => Reading::File(serde_json::to_value(tracks)?),
+        Err(error) => Reading::Error(error),
+    })
+}
+
 fn describe(path: &Path) -> io::Result<()> {
-    let print = |reading: &Reading| {
-        let line = serde_json::to_string(reading)?;
-        writeln!(io::stdout(), "{line}")
-    };
     let mut shown = Instant::now();
     let file = file::describe(path, |done| {
         if shown.elapsed() > Duration::from_millis(100) {

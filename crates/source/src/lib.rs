@@ -145,11 +145,15 @@ impl Video {
             (true, true) => 2,
             (false, true) => 3,
         };
+        let pixel_aspect = match picture.pixel_aspect {
+            Some((x, y)) if self.pixel_aspect == (1, 1) => (x.into(), y.into()),
+            _ => self.pixel_aspect,
+        };
         let numbers: [(&KeyStr, i64); 9] = [
             (key!(c"_DurationNum"), duration.0),
             (key!(c"_DurationDen"), duration.1),
-            (key!(c"_SARNum"), self.pixel_aspect.0),
-            (key!(c"_SARDen"), self.pixel_aspect.1),
+            (key!(c"_SARNum"), pixel_aspect.0),
+            (key!(c"_SARDen"), pixel_aspect.1),
             (key!(c"_Primaries"), color.primaries.into()),
             (key!(c"_Transfer"), color.transfer.into()),
             (key!(c"_Matrix"), color.matrix.into()),

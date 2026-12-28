@@ -1,7 +1,8 @@
 <script lang="ts">
   /* Which sound and subtitles to keep. Made for files with dozens of them. */
   import { app } from '../lib/app.svelte.ts';
-  import { type Track, actions, countLanguages, languages } from '../lib/container.ts';
+  import { type Track, actions, countLanguages, languages, trackKey } from '../lib/container.ts';
+  import { baseName } from '../lib/format.ts';
   import type { MenuItem } from '../lib/menu.ts';
   import type { Project } from '../lib/project.svelte.ts';
   import Icon from './Icon.svelte';
@@ -26,7 +27,8 @@
         name: kind === 'audio' ? 'Audio' : 'Subtitles',
         rows: rows.filter(({ info }) => info.kind === kind),
       }))
-      .filter(({ rows }) => rows.length),
+      // Subtitles can be added.
+      .filter(({ kind, rows }) => kind === 'subtitle' || rows.length),
   );
   const hasMany = $derived(groups.some(({ rows }) => rows.length > MANY));
   let isTall = $state(false);
@@ -78,76 +80,82 @@
   };
 </script>
 
-{#if groups.length}
-  <section class={{ tall: isTall && hasMany }}>
-    {#each groups as { kind, name, rows }, place (name)}
-      {const kept = $derived(keptOf(rows))}
-      {const usable = $derived(rows.filter(({ isUsable }) => isUsable).length)}
-      <div class="group">
-        <header>
-          <label title={kept.length ? 'Keep none' : 'Keep all'}>
-            <input
-              type="checkbox"
-              disabled={!usable}
-              checked={kept.length > 0 && kept.length === usable}
-              indeterminate={kept.length > 0 && kept.length < usable}
-              onclick={(event) => {
-                // One click on a mixed list clears it, which is the way to pick a few.
-                const isKept = kept.length === 0;
-                keep(rows, isKept);
-                event.currentTarget.checked = isKept;
-              }}
-            />
-            <b>{name}</b>
-          </label>
-          <span class="mono muted">{kept.length} of {rows.length}</span>
-          <span class="mono muted cut grow">{rows.length > 1 ? summary(kept) : ''}</span>
-          {#if rows.length > 1}
-            <button class="link" onclick={(event) => app.showMenu(event, languageItems(kind, rows))}>
-              Languages
-            </button>
-          {/if}
-          {#if hasMany && place === groups.length - 1}
-            <button
-              class="quiet icon"
-              title={isTall ? 'Smaller list' : 'Larger list'}
-              onclick={() => (isTall = !isTall)}
-            >
-              <Icon name={isTall ? 'down' : 'up'} />
-            </button>
-          {/if}
-        </header>
-        <div class="list">
-          {#each rows as row (row.info.index)}
-            {const { info, track, isUsable } = $derived(row)}
-            <div class={['track', { off: !track.isKept }]}>
-              <label title={[track.name, info.codec].filter(Boolean).join(' · ')}>
-                <input
-                  type="checkbox"
-                  disabled={!isUsable}
-                  checked={track.isKept}
-                  onclick={(event) => click(event, rows, row)}
-                />
-                <span class="mono language">{track.language}</span>
-                <span class="cut">{track.name} <span class="mono muted">{info.codec}</span></span>
-              </label>
-              {#if track.isKept && actions(info).length > 1}
-                <select class="action" aria-label="What to do with this track" bind:value={track.action}>
-                  {#each actions(info) as action (action)}<option>{action}</option>{/each}
+<section class={{ tall: isTall && hasMany }}>
+  {#each groups as { kind, name, rows }, place (name)}
+    {const kept = $derived(keptOf(rows))}
+    {const usable = $derived(rows.filter(({ isUsable }) => isUsable).length)}
+    <div class="group">
+      <header>
+        <label title={kept.length ? 'Keep none' : 'Keep all'}>
+          <input
+            type="checkbox"
+            disabled={!usable}
+            checked={kept.length > 0 && kept.length === usable}
+            indeterminate={kept.length > 0 && kept.length < usable}
+            onclick={(event) => {
+              // One click on a mixed list clears it, which is the way to pick a few.
+              const isKept = kept.length === 0;
+              keep(rows, isKept);
+              event.currentTarget.checked = isKept;
+            }}
+          />
+          <b>{name}</b>
+        </label>
+        <span class="mono muted">{kept.length} of {rows.length}</span>
+        <span class="mono muted cut grow">{rows.length > 1 ? summary(kept) : ''}</span>
+        {#if rows.length > 1}
+          <button class="link" onclick={(event) => app.showMenu(event, languageItems(kind, rows))}>
+            Languages
+          </button>
+        {/if}
+        {#if kind === 'subtitle'}
+          <button class="link" onclick={() => app.browseSubtitles(project)}>Add file</button>
+        {/if}
+        {#if hasMany && place === groups.length - 1}
+          <button
+            class="quiet icon"
+            title={isTall ? 'Smaller list' : 'Larger list'}
+            onclick={() => (isTall = !isTall)}
+          >
+            <Icon name={isTall ? 'down' : 'up'} />
+          </button>
+        {/if}
+      </header>
+      <div class="list">
+        {#each rows as row (trackKey(row.info))}
+          {const { info, track, isUsable } = $derived(row)}
+          <div class={['track', { off: !track.isKept }]}>
+            <label title={[track.name, info.codec, info.file].filter(Boolean).join(' · ')}>
+              <input
+                type="checkbox"
+                disabled={!isUsable}
+                checked={track.isKept}
+                onclick={(event) => click(event, rows, row)}
+              />
+              <span class="mono language">{track.language}</span>
+              <span class="cut">{track.name || (info.file ? baseName(info.file) : '')} <span class="mono muted">{info.codec}</span></span>
+            </label>
+            {#if track.isKept && actions(info).length > 1}
+              <select class="action" aria-label="What to do with this track" bind:value={track.action}>
+                {#each actions(info) as action (action)}<option>{action}</option>{/each}
+              </select>
+              {#if track.action === 'Opus'}
+                <select class="mono rate" aria-label="Opus bitrate" bind:value={track.kbps}>
+                  {#each RATES as rate (rate)}<option value={rate}>{rate}k</option>{/each}
                 </select>
-                {#if track.action === 'Opus'}
-                  <select class="mono rate" aria-label="Opus bitrate" bind:value={track.kbps}>
-                    {#each RATES as rate (rate)}<option value={rate}>{rate}k</option>{/each}
-                  </select>
-                {/if}
               {/if}
-            </div>
-          {/each}
-        </div>
+            {/if}
+            {#if info.file}
+              <button class="quiet icon" title="Remove" onclick={() => project.removeTrack(info)}>
+                <Icon name="close" />
+              </button>
+            {/if}
+          </div>
+        {/each}
       </div>
-    {/each}
-  </section>
-{/if}
+    </div>
+  {/each}
+</section>
 
 <style>
   section {

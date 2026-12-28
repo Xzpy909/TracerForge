@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn changes_sources() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        assert_eq!(sources(&folder).unwrap().len(), 9);
+        assert_eq!(sources(&folder).unwrap().len(), 13);
         let manifest = read(&folder.join("Cargo.toml")).unwrap();
         let here = folder.join("crates/shared").canonicalize().unwrap();
         let here = here.to_str().unwrap().trim_start_matches(r"\\?\");
@@ -339,7 +339,7 @@ mod tests {
     fn reads_versions() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let versions = versions(&folder).unwrap();
-        assert_eq!(versions.len(), 9);
+        assert_eq!(versions.len(), 13);
         for version in versions.values() {
             let (number, commit) = version.split_once(" · ").unwrap();
             assert!(number.contains('.') && is_commit(commit), "{version}");

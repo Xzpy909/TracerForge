@@ -1,5 +1,5 @@
 /* A file with all that is to be done with it. */
-import type { Bars, EncoderId, FileInfo, Job } from './api.ts';
+import type { Bars, EncoderId, FileInfo, Job, TrackInfo } from './api.ts';
 import {
   type Container,
   type Track,
@@ -7,6 +7,7 @@ import {
   keepLanguages,
   newContainer,
   newTrack,
+  trackKey,
 } from './container.ts';
 import { type Values, type Zone, isEightBit, passes, zoneOptions } from './encoders.ts';
 import {
@@ -40,7 +41,8 @@ export const toChoices = (filters: Filter[]): FilterChoice[] =>
 
 export class Project {
   readonly id = newId();
-  readonly file: FileInfo;
+  /** The video file. Subtitles that were added are among its tracks. */
+  file = $state.raw() as FileInfo;
   thumbnail = $state('');
   frame = $state(0);
   crop = $state<Crop>({ isOn: false, left: 0, top: 0, right: 0, bottom: 0 });
@@ -77,6 +79,21 @@ export class Project {
     this.container.isMp4 = template.isMp4;
     this.container.keepsOrigin = template.keepsOrigin ?? false;
     keepLanguages(this.file, this.tracks, template.languages ?? {});
+  }
+
+  /** Adds tracks from other files, unless they are there already. */
+  addTracks(infos: TrackInfo[]) {
+    const known = this.file.tracks.map(trackKey);
+    const added = infos.filter((info) => !known.includes(trackKey(info)));
+    this.file = { ...this.file, tracks: [...this.file.tracks, ...added] };
+    this.tracks.push(...added.map(newTrack));
+  }
+
+  removeTrack(info: TrackInfo) {
+    const place = this.file.tracks.indexOf(info);
+    if (place < 0) return;
+    this.file = { ...this.file, tracks: this.file.tracks.toSpliced(place, 1) };
+    this.tracks.splice(place, 1);
   }
 
   get last() {
