@@ -169,7 +169,7 @@
     display: grid;
     align-items: center;
     gap: 14px;
-    grid-template-columns: 92px minmax(0, 1fr) 190px 190px;
+    grid-template-columns: 150px minmax(0, 1fr) 165px 165px;
     min-height: 34px;
   }
 

@@ -63,8 +63,7 @@
     <div><button class="small" onclick={() => openReleasePage()}>Show the release on GitHub</button></div>
     {#if release && releases.isInstalled && release.newerTracers.length}
       <p class="tracers">
-        Your {names(release.newerTracers)}
-        {release.newerTracers.length > 1 ? 'are' : 'is'} newer than in this release. You keep
+        This release does not have your {names(release.newerTracers)}. You keep
         {release.newerTracers.length > 1 ? 'them' : 'it'}: TracerForge builds
         {release.newerTracers.length > 1 ? 'them' : 'it'} again for {release.version} after the restart.
       </p>

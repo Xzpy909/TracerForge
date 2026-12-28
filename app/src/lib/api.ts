@@ -193,7 +193,7 @@ export interface Release {
   date: string;
   notes: string[];
   size: number;
-  /** The tracers that somebody updated here to something newer than this release has. */
+  /** The tracers in use that are newer than those of this release, or from an own source. */
   newerTracers: string[];
 }
 

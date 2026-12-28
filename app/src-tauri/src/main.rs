@@ -402,7 +402,7 @@ struct News {
     date: String,
     notes: Vec<String>,
     size: u64,
-    /// The tracers in use that are newer than those in the update.
+    /// The tracers in use that are newer than those in the update, or from an own source.
     newer_tracers: Vec<String>,
 }
 
