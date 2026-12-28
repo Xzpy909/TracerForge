@@ -213,7 +213,7 @@ fn share(path: &Path, track: Option<i64>) -> Result<Arc<Shared>, Box<dyn Error>>
         .next()
         .ok_or("there is no video in this file")?
         .clone();
-    let mastering = source.details()?.mastering;
+    let mastering = source.mastering(&stream)?;
     let index = Index::open(path, &mut source, stream.index, |_| {})?;
     if index.is_empty() {
         return Err("the video has no pictures".into());

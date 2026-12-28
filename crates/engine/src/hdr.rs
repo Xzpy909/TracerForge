@@ -8,15 +8,14 @@ use dolby_vision::rpu::ConversionMode;
 use dolby_vision::rpu::dovi_rpu::DoviRpu;
 use dolby_vision::rpu::extension_metadata::blocks::ExtMetadataBlock;
 use dolby_vision::rpu::rpu_data_nlq::DoviELType;
-use dolby_vision::utils::{
-    add_start_code_emulation_prevention_3_byte, clear_start_code_emulation_prevention_3_byte,
-};
+use dolby_vision::utils::add_start_code_emulation_prevention_3_byte;
 use hdr10plus::metadata::Hdr10PlusMetadata;
 use hdr10plus::metadata_json::generate_json;
 use serde::{Deserialize, Serialize};
+use tracerforge_media::units::{hevc_length, nals, obus, sei_messages};
 use tracerforge_media::{Codec, Index, Seeker, Source, Stream};
 
-use crate::coded::{Extra, obus};
+use crate::coded::Extra;
 
 /// Code points for the transfer of HDR10 and HLG, and for one that is not told.
 const PQ: u8 = 16;
@@ -153,10 +152,7 @@ enum Finder {
 impl Finder {
     fn new(stream: &Stream) -> Option<Finder> {
         match stream.codec {
-            Codec::Hevc => {
-                let config = stream.config.as_deref()?;
-                Some(Finder::Hevc(usize::from(config.get(21)? & 3) + 1))
-            }
+            Codec::Hevc => Some(Finder::Hevc(hevc_length(stream.config.as_deref()?)?)),
             Codec::Av1 => Some(Finder::Av1),
             _ => None,
         }
@@ -168,7 +164,12 @@ impl Finder {
             Finder::Hevc(length) => {
                 for nal in nals(packet, length) {
                     match nal.first().map(|head| head >> 1 & 63) {
-                        Some(39) => raw.hdr10_plus = hdr10_plus_of_sei(nal).or(raw.hdr10_plus),
+                        Some(39) => {
+                            let mut messages = sei_messages(nal).into_iter();
+                            let message = messages
+                                .find(|(kind, data)| *kind == 4 && data.starts_with(HDR10_PLUS));
+                            raw.hdr10_plus = message.map(|(_, data)| data).or(raw.hdr10_plus);
+                        }
                         Some(62) => raw.rpu = Some(nal.to_vec()),
                         _ => {}
                     }
@@ -200,45 +201,6 @@ fn without_end(data: &[u8]) -> &[u8] {
         Some(last) if data[last] == 0x80 => &data[..last],
         _ => data,
     }
-}
-
-fn nals(mut data: &[u8], length: usize) -> impl Iterator<Item = &[u8]> {
-    std::iter::from_fn(move || {
-        let (size, rest) = data.split_at_checked(length)?;
-        let size = size
-            .iter()
-            .fold(0, |sum, &byte| sum << 8 | usize::from(byte));
-        let (nal, rest) = rest.split_at_checked(size)?;
-        data = rest;
-        Some(nal)
-    })
-}
-
-fn hdr10_plus_of_sei(nal: &[u8]) -> Option<Vec<u8>> {
-    let data = clear_start_code_emulation_prevention_3_byte(nal);
-    let mut rest = data.get(2..)?;
-    // The type and the size of a message can take several bytes.
-    let number = |rest: &mut &[u8]| {
-        let mut sum = 0;
-        loop {
-            let (&byte, after) = rest.split_first()?;
-            *rest = after;
-            sum += usize::from(byte);
-            if byte != 255 {
-                return Some(sum);
-            }
-        }
-    };
-    while rest.len() > 2 {
-        let kind = number(&mut rest)?;
-        let size = number(&mut rest)?;
-        let (message, after) = rest.split_at_checked(size)?;
-        if kind == 4 && message.starts_with(HDR10_PLUS) {
-            return Some(message.to_vec());
-        }
-        rest = after;
-    }
-    None
 }
 
 /// Looks at the start of a video.

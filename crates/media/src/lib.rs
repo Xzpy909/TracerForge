@@ -6,6 +6,7 @@ mod index;
 mod mix;
 mod profile;
 mod source;
+pub mod units;
 mod video;
 
 pub use audio::{AudioDecoder, Sound};

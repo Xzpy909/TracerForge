@@ -5,6 +5,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use av1_tracer::{ChromaLayout, StreamInfo};
+use tracerforge_media::units::obus;
 use tracerforge_media::{Source, StreamKind};
 
 use crate::track::{Sample, Samples};
@@ -96,41 +97,6 @@ pub fn av1(path: &Path, times: Times) -> Result<Coded, String> {
 
 const SEQUENCE_HEADER: u8 = 1;
 const TEMPORAL_DELIMITER: u8 = 2;
-
-/// A unit of an AV1 stream.
-pub(crate) struct Obu<'a> {
-    pub kind: u8,
-    pub whole: &'a [u8],
-    /// The same without its header.
-    pub body: &'a [u8],
-}
-
-pub(crate) fn obus(mut data: &[u8]) -> impl Iterator<Item = Obu<'_>> {
-    std::iter::from_fn(move || {
-        let &head = data.first()?;
-        let mut place = if head & 4 != 0 { 2 } else { 1 };
-        let mut size = 0usize;
-        if head & 2 != 0 {
-            for shift in (0..56).step_by(7) {
-                let &byte = data.get(place)?;
-                place += 1;
-                size |= usize::from(byte & 0x7f) << shift;
-                if byte & 0x80 == 0 {
-                    break;
-                }
-            }
-        } else {
-            size = data.len().checked_sub(place)?;
-        }
-        let (whole, rest) = data.split_at_checked(place.checked_add(size)?)?;
-        data = rest;
-        Some(Obu {
-            kind: head >> 3 & 15,
-            whole,
-            body: &whole[place..],
-        })
-    })
-}
 
 /// The contents of an `av1C` box, which MKV files have too.
 fn av1_config(info: &StreamInfo, header: &[u8]) -> Vec<u8> {
@@ -605,12 +571,5 @@ mod tests {
     #[test]
     fn finds_places() {
         assert_eq!(places(&[0, 80, 40, 20, 60]), [0, 4, 2, 1, 3]);
-    }
-
-    #[test]
-    fn splits_units() {
-        let data = [0x12, 0, 0x0a, 2, 7, 8, 0x32, 1, 9];
-        let found: Vec<_> = obus(&data).map(|obu| (obu.kind, obu.whole.len())).collect();
-        assert_eq!(found, [(2, 2), (1, 4), (6, 3)]);
     }
 }
