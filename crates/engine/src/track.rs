@@ -47,6 +47,7 @@ impl Track {
 }
 
 #[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "a file has only a few tracks")]
 pub enum Look {
     Video(VideoLook),
     Audio(AudioFormat),
@@ -68,6 +69,8 @@ pub struct VideoLook {
     /// middle.
     pub chroma_place: Option<(u64, u64)>,
     pub mastering: Option<Mastering>,
+    /// The kind of Dolby Vision, as files describe it.
+    pub dolby_vision: Option<[u8; 24]>,
 }
 
 /// A packet of the finished file. Times are in nanoseconds.

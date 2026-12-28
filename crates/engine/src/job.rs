@@ -18,6 +18,7 @@ use tracerforge_media::{
 
 use crate::coded;
 use crate::file::main_video;
+use crate::hdr::{self, Dolby, Dynamic, Fitted, HdrJob};
 use crate::mkv::{Extras, File};
 use crate::mux::{self, Container};
 use crate::parts::{self, Parts};
@@ -45,6 +46,8 @@ pub struct Job {
     pub passes: Vec<Vec<String>>,
     pub tracks: Vec<TrackJob>,
     pub container: ContainerJob,
+    #[serde(default)]
+    pub hdr: HdrJob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +360,14 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     }
     let keep: Vec<RangeInclusive<usize>> = job.keep.iter().map(|&(a, b)| a..=b).collect();
     let parts = Parts::new(&keep, &index);
+    let wanted = wanted_hdr(job);
+    let dynamic = match wanted.dolby_vision || wanted.hdr10_plus {
+        true => hdr::read(&mut source, &video, &index, &keep, &wanted, |done| {
+            control.update(|status| status.done = done);
+            !control.is_cancelled()
+        })?,
+        false => None,
+    };
     if let Some(folder) = job
         .target
         .parent()
@@ -402,7 +413,15 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             }))
         });
         let converted: Vec<_> = converted.collect();
-        let encoded = encode(job, tools, control, &workshop, &keep, &is_stopped);
+        let encoded = encode(
+            job,
+            tools,
+            control,
+            &workshop,
+            &keep,
+            dynamic.as_ref(),
+            &is_stopped,
+        );
         let encoded = encoded.map_err(fail).ok();
         let sounds = converted.into_iter().map(|thread| match thread?.join() {
             Ok(sound) => sound,
@@ -416,7 +435,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     if let Some(error) = lock(&trouble).take() {
         return Err(error);
     }
-    let (coded, facts) = encoded.ok_or("The encoder wrote nothing.")?;
+    let (coded, facts, fitted) = encoded.ok_or("The encoder wrote nothing.")?;
     control.check()?;
 
     control.update(|status| {
@@ -437,17 +456,27 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         is_constant = true;
     }
     let length = times.last().map_or(0, |last| last.0 + last.1);
+    let dolby = fitted.dolby.as_ref().map(|&(dolby, _)| dolby);
+    let has_hdr = dolby.is_some() || fitted.hdr10_plus.is_some();
     let coded = match job.encoder {
         Encoder::Av1 => coded::av1(&coded, times),
         Encoder::X264 => coded::h264(&coded, times),
-        Encoder::X265 => coded::hevc(&coded, times),
+        Encoder::X265 => coded::hevc(&coded, times, fitted.hevc_extras()),
     }?;
     // No filter turns the picture, so players still have to.
     let rotation = video.video.as_ref().map_or(0, |video| video.rotation);
-    let look = VideoLook {
+    let mut look = VideoLook {
         rotation,
         ..facts.look(coded.bits, is_constant)
     };
+    if coded.bits >= 10 {
+        let is_av1 = job.encoder == Encoder::Av1;
+        let config = |dolby: Dolby| dolby.config(is_av1, facts.width, facts.height, facts.fps);
+        look.dolby_vision = dolby.map(config);
+    } else if has_hdr {
+        control.say("");
+        control.say("Dolby Vision and HDR10+ are left out, because they need 10 bits.");
+    }
     let mut origin = match job.container.keeps_origin {
         true => source.origin().map_err(text)?,
         false => Origin::default(),
@@ -593,6 +622,59 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     Ok(())
 }
 
+/// The files with HDR metadata for av1enc.
+const RPU_FILE: &str = "rpu.bin";
+const HDR10_PLUS_FILE: &str = "hdr10plus.json";
+
+/// Which HDR metadata to carry over. The user may have given x265 a file.
+fn wanted_hdr(job: &Job) -> HdrJob {
+    let has = |name: &str| {
+        let mut options = job.passes.iter().flatten();
+        options.any(|option| option == name || option.starts_with(&format!("{name}=")))
+    };
+    let mut pairs = job.passes.iter().flat_map(|options| options.windows(2));
+    let can_carry = match job.encoder {
+        // This metadata is only for HDR, which needs 10 bits.
+        Encoder::Av1 => !pairs.any(|pair| pair == ["--bits", "8"]),
+        Encoder::X264 => false,
+        Encoder::X265 => true,
+    };
+    HdrJob {
+        dolby_vision: job.hdr.dolby_vision && can_carry && !has("--dolby-vision-rpu"),
+        hdr10_plus: job.hdr.hdr10_plus && can_carry && !has("--dhdr10-info"),
+        ..job.hdr.clone()
+    }
+}
+
+/// Changes the HDR metadata for the new video, and writes the files for the
+/// encoder.
+fn fit_hdr(
+    dynamic: &Dynamic,
+    encoder: Encoder,
+    facts: &Facts,
+    workshop: &Workshop,
+    control: &Control,
+) -> Result<Fitted, String> {
+    let transfer = facts.color().transfer;
+    let fitted = dynamic.fit(facts.width, facts.height, facts.frames, transfer)?;
+    if encoder == Encoder::Av1 {
+        if let Some(file) = fitted.rpu_file() {
+            fs::write(workshop.path(RPU_FILE), file).map_err(text)?;
+        }
+        if let Some(file) = fitted.hdr10_plus_file() {
+            let file = file
+                .map_err(|error| format!("HDR10+: {error}. Switch it off to encode without it."))?;
+            fs::write(workshop.path(HDR10_PLUS_FILE), file).map_err(text)?;
+        }
+    }
+    control.say("HDR metadata");
+    for note in &fitted.notes {
+        control.say(format!("  {note}"));
+    }
+    control.say("");
+    Ok(fitted)
+}
+
 /// Where the chapters are after cutting.
 fn moved(chapters: &[Chapter], parts: &Parts) -> Vec<Chapter> {
     let mut result: Vec<Chapter> = Vec::new();
@@ -723,10 +805,11 @@ impl Facts {
                 _ => None,
             },
             mastering: self.mastering(),
+            dolby_vision: None,
         }
     }
 
-    /// Options that tell x264 and x265 about the colors, unless there are some.
+    /// Options that tell the encoder about the colors, unless there are some.
     fn options(&self, encoder: Encoder, given: &[String]) -> Vec<String> {
         let color = self.color();
         let primaries = match color.primaries {
@@ -764,10 +847,15 @@ impl Facts {
             10 => "bt2020c",
             _ => "",
         };
-        let is_x265 = encoder == Encoder::X265;
-        let range = match (color.full_range, is_x265) {
-            (Some(true), true) => "full",
-            (Some(true), false) => "pc",
+        let range = match (color.full_range, encoder) {
+            (Some(true), Encoder::X264) => "pc",
+            (Some(true), _) => "full",
+            _ => "",
+        };
+        let chroma = match (self.colors.chroma, encoder) {
+            (Some(0), Encoder::Av1) => "left",
+            (Some(2), Encoder::Av1) => "topleft",
+            // The others take this for what is usual.
             _ => "",
         };
         let (mut display, mut light) = (String::new(), String::new());
@@ -794,17 +882,29 @@ impl Facts {
                 light = format!("{pixel},{average}");
             }
         }
-        let names = match is_x265 {
-            true => ["--master-display", "--max-cll"],
-            false => ["--mastering-display", "--cll"],
+        let names = match encoder {
+            Encoder::Av1 => ["--primaries", "--matrix", "--master-display", "--max-cll"],
+            Encoder::X264 => [
+                "--colorprim",
+                "--colormatrix",
+                "--mastering-display",
+                "--cll",
+            ],
+            Encoder::X265 => [
+                "--colorprim",
+                "--colormatrix",
+                "--master-display",
+                "--max-cll",
+            ],
         };
         let options = [
-            ("--colorprim", primaries),
+            (names[0], primaries),
             ("--transfer", transfer),
-            ("--colormatrix", matrix),
+            (names[1], matrix),
             ("--range", range),
-            (names[0], &display),
-            (names[1], &light),
+            ("--chroma", chroma),
+            (names[2], &display),
+            (names[3], &light),
         ];
         let missing = options.into_iter().filter(|(name, value)| {
             !value.is_empty() && !given.iter().any(|option| option == name)
@@ -841,8 +941,9 @@ fn encode(
     control: &Control,
     workshop: &Workshop,
     keep: &[RangeInclusive<usize>],
+    dynamic: Option<&Dynamic>,
     is_stopped: &AtomicBool,
-) -> Result<(PathBuf, Facts), String> {
+) -> Result<(PathBuf, Facts, Fitted), String> {
     let (program, name) = match job.encoder {
         Encoder::Av1 => (&tools.av1enc, "av1enc"),
         Encoder::X264 => (&tools.x264, "x264"),
@@ -859,6 +960,7 @@ fn encode(
         Encoder::X265 => "video.hevc",
     };
     let mut facts = None;
+    let mut fitted = Fitted::default();
     let mut elapsed = Duration::ZERO;
     let mut all_fed = 0;
     for (number, options) in job.passes.iter().enumerate() {
@@ -899,9 +1001,18 @@ fn encode(
         let found = read(&workshop.path("facts.json"))?;
         let found: Facts = serde_json::from_slice(&found).map_err(text)?;
 
+        if let Some(dynamic) = dynamic.filter(|_| number == 0) {
+            fitted = fit_hdr(dynamic, job.encoder, &found, workshop, control)?;
+        }
         let mut options = options.clone();
-        if job.encoder != Encoder::Av1 {
-            options.extend(found.options(job.encoder, &options));
+        options.extend(found.options(job.encoder, &options));
+        for (name, file) in [
+            ("--dolby-vision", RPU_FILE),
+            ("--hdr10plus", HDR10_PLUS_FILE),
+        ] {
+            if workshop.path(file).exists() {
+                options.extend([name.to_owned(), file.to_owned()]);
+            }
         }
         options.extend(["--frames".into(), found.frames.to_string()]);
         let is_analysis =
@@ -1036,7 +1147,7 @@ fn encode(
         facts = Some(found);
     }
     let facts = facts.ok_or("There are no options for the encoder.")?;
-    Ok((workshop.path(output), facts))
+    Ok((workshop.path(output), facts, fitted))
 }
 
 /// Which frame of the source becomes a frame of the video.
@@ -1252,6 +1363,35 @@ mod tests {
         assert!(av1_settings(&options, 10).starts_with("rc=2pass / bitrate=1500 / speed=2 / "));
         let options = ["--zones", "0,99,q=60/200,299,b=1.5"].map(str::to_owned);
         assert!(av1_settings(&options, 10).ends_with(" / zones=0,99,q=60/200,299,b=1.5"));
+    }
+
+    #[test]
+    fn tells_encoders_about_colors() {
+        let colors = Colors {
+            primaries: Some(9),
+            transfer: Some(16),
+            matrix: Some(9),
+            chroma: Some(2),
+            max_light: Some(1000),
+            average_light: Some(400),
+            ..Colors::default()
+        };
+        let facts = Facts {
+            width: 1920,
+            height: 1080,
+            frames: 1,
+            fps: (24, 1),
+            colors,
+        };
+        let options = |encoder, given: &[String]| facts.options(encoder, given).join(" ");
+        assert_eq!(
+            options(Encoder::Av1, &["--transfer".into(), "hlg".into()]),
+            "--primaries bt2020 --matrix bt2020nc --chroma topleft --max-cll 1000,400"
+        );
+        assert_eq!(
+            options(Encoder::X264, &[]),
+            "--colorprim bt2020 --transfer smpte2084 --colormatrix bt2020nc --cll 1000,400"
+        );
     }
 
     #[test]

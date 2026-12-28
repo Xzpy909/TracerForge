@@ -15,6 +15,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
   copies them or converts sound to Opus or FLAC.
 - Zones on the timeline give parts of an AV1 video a better or worse quality.
 - Encodes AV1 with a constant quality, or in two passes for a bitrate or a file size.
+- Keeps the Dolby Vision and HDR10+ metadata of HEVC and AV1 videos, matched to
+  the frames, the cropping and the new size. Profile 7 becomes 8.1.
 - Can keep the metadata of the source, such as dates, the place and the device.
   Videos that phones store on their side are always shown upright.
 - Templates can remember which languages to keep in new files.

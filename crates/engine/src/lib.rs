@@ -3,6 +3,7 @@
 pub mod bars;
 pub mod coded;
 pub mod file;
+pub mod hdr;
 pub mod job;
 pub mod mkv;
 pub mod mux;

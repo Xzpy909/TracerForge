@@ -7,6 +7,7 @@ mod mix;
 mod origin;
 mod profile;
 mod source;
+pub mod units;
 mod video;
 
 pub use audio::{AudioDecoder, Sound};

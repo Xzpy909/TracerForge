@@ -116,6 +116,20 @@
       </div>
     {/if}
   {/each}
+  {#each project.hdrRows as { kind, label, note, canKeep } (kind)}
+    <label class="row">
+      <span class="label">{label}</span>
+      <span class="keep">
+        <span class="muted cut">{note}</span>
+        <input
+          type="checkbox"
+          disabled={!canKeep}
+          checked={canKeep && project.hdr[kind]}
+          onchange={(event) => (project.hdr[kind] = event.currentTarget.checked)}
+        />
+      </span>
+    </label>
+  {/each}
   <footer>
     <button class="link" onclick={() => (app.dialog = { name: 'options', onlyChanged: false })}>
       Options
@@ -147,6 +161,14 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 62px;
     align-items: center;
+    gap: 10px;
+  }
+
+  .keep {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: flex-end;
     gap: 10px;
   }
 

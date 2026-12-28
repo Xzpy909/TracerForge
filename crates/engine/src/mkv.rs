@@ -4,6 +4,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 
 use tracerforge_media::{Chapter, Dates, Origin, Tag, date_text};
 
+use crate::hdr::dolby_box;
 use crate::track::{Look, Sample, Track};
 
 /// All times in the file are in milliseconds.
@@ -415,6 +416,14 @@ fn put_track(out: &mut Vec<u8>, index: usize, track: &Track) {
                     });
                 }
             });
+            if let Some(config) = &video.dolby_vision {
+                put_master(out, 0x41e4, |out| {
+                    put_text(out, 0x41a4, "Dolby Vision configuration");
+                    let kind = u32::from_be_bytes(dolby_box(config));
+                    put_number(out, 0x41e7, kind.into());
+                    put_bytes(out, 0x41ed, config);
+                });
+            }
         }
         Look::Audio(audio) => put_master(out, 0xe1, |out| {
             put_float(out, 0xb5, audio.sample_rate.into());
@@ -612,6 +621,7 @@ mod tests {
                     luminance: Some((0.005, 1000.0)),
                     content_light: Some((900, 300)),
                 }),
+                dolby_vision: None,
             }),
             ..Track::new("V_AV1", Look::Subtitle)
         };

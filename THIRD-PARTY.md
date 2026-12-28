@@ -29,6 +29,16 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
 THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## In the program
+
+The crates [dolby_vision](https://github.com/quietvoid/dovi_tool) and
+[hdr10plus](https://github.com/quietvoid/hdr10plus_tool) read and write the HDR
+metadata. Both have the MIT License with the text above, and this line:
+
+```
+Copyright (c) 2026 quietvoid
+```
+
 ## In the Windows folder
 
 These are separate programs and packages with their own licences. The packages

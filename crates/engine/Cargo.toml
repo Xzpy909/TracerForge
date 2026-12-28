@@ -7,7 +7,9 @@ publish = false
 
 [dependencies]
 av1-tracer.workspace = true
+dolby_vision.workspace = true
 flac-tracer.workspace = true
+hdr10plus.workspace = true
 mp4-tracer.workspace = true
 opus-tracer.workspace = true
 serde.workspace = true

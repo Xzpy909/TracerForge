@@ -1,9 +1,10 @@
 //! What a file contains besides its streams.
 
-use mp4_tracer::{TagKind, TagValue};
+use mp4_tracer::{FourCc, TagKind, TagValue};
 
 use crate::source::Reader;
-use crate::{Source, SourceError};
+use crate::units::{hevc_length, nals, obus, sei_messages};
+use crate::{Codec, Source, SourceError, Stream};
 
 /// Chapters, tags and files inside a file.
 #[derive(Debug, Clone, Default)]
@@ -153,4 +154,145 @@ fn mastering(colour: &mkv_tracer::Colour) -> Option<Mastering> {
         luminance,
         content_light,
     })
+}
+
+impl Source {
+    /// The display that a video was mastered on, as the file or else the video
+    /// itself says. Go to some time afterwards.
+    pub fn mastering(&mut self, stream: &Stream) -> Result<Option<Mastering>, SourceError> {
+        let mut found = self.details()?.mastering;
+        if let Reader::Mp4(file) = &self.reader {
+            let description = file.tracks()[stream.index].descriptions().first();
+            let extension = |name| description.and_then(|known| known.extension(FourCc(name)));
+            let display = extension(*b"mdcv").and_then(display_of_hevc);
+            add(&mut found, display);
+            add(&mut found, extension(*b"clli").and_then(light));
+        }
+        let is_complete = |found: &Option<Mastering>| {
+            let known = found.as_ref();
+            known.is_some_and(|known| known.primaries.is_some() && known.content_light.is_some())
+        };
+        if is_complete(&found) || !matches!(stream.codec, Codec::Hevc | Codec::Av1) {
+            return Ok(found);
+        }
+        self.select(&[stream.index]);
+        self.seek(0)?;
+        // It is at the first picture.
+        if let Ok(Some(packet)) = self.next_packet() {
+            for part in in_video(stream, &packet.data) {
+                add(&mut found, Some(part));
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// Fills in what is not known yet.
+fn add(known: &mut Option<Mastering>, more: Option<Mastering>) {
+    let Some(more) = more else { return };
+    let Some(known) = known else {
+        *known = Some(more);
+        return;
+    };
+    known.primaries = known.primaries.or(more.primaries);
+    known.white_point = known.white_point.or(more.white_point);
+    known.luminance = known.luminance.or(more.luminance);
+    known.content_light = known.content_light.or(more.content_light);
+}
+
+fn in_video(stream: &Stream, packet: &[u8]) -> Vec<Mastering> {
+    if stream.codec == Codec::Av1 {
+        let metadata = obus(packet).filter(|obu| obu.kind == 5);
+        let parts = metadata.filter_map(|obu| match obu.body {
+            [1, data @ ..] => light(data),
+            [2, data @ ..] => display_of_av1(data),
+            _ => None,
+        });
+        return parts.collect();
+    }
+    let Some(length) = stream.config.as_deref().and_then(hevc_length) else {
+        return Vec::new();
+    };
+    let messages = nals(packet, length)
+        .filter(|nal| nal.first().is_some_and(|head| head >> 1 & 63 == 39))
+        .flat_map(sei_messages);
+    let parts = messages.filter_map(|(kind, data)| match kind {
+        137 => display_of_hevc(&data),
+        144 => light(&data),
+        _ => None,
+    });
+    parts.collect()
+}
+
+/// The brightest pixel and the brightest average. 0 stands for unknown.
+fn light(data: &[u8]) -> Option<Mastering> {
+    let &[a, b, c, d, ..] = data else { return None };
+    let numbers = [[a, b], [c, d]].map(|bytes| u64::from(u16::from_be_bytes(bytes)));
+    (numbers != [0, 0]).then_some(Mastering {
+        primaries: None,
+        white_point: None,
+        luminance: None,
+        content_light: Some((numbers[0], numbers[1])),
+    })
+}
+
+/// Eight coordinates, then the highest and the lowest luminance.
+fn display(data: &[u8], units: [f64; 3], order: [usize; 3]) -> Option<Mastering> {
+    let (places, light) = data.get(..24)?.split_at(16);
+    let places: Vec<(f64, f64)> = places
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[a, b, c, d]| {
+            let [x, y] = [[a, b], [c, d]].map(|bytes| f64::from(u16::from_be_bytes(bytes)));
+            (x / units[0], y / units[0])
+        })
+        .collect();
+    let light = light.as_chunks::<4>().0;
+    let [high, low] = [light[0], light[1]].map(|bytes| f64::from(u32::from_be_bytes(bytes)));
+    (high > 0.0).then(|| Mastering {
+        primaries: Some(order.map(|place| places[place])),
+        white_point: Some(places[3]),
+        luminance: Some((low / units[2], high / units[1])),
+        content_light: None,
+    })
+}
+
+/// As in HEVC and MP4 files: green comes first.
+fn display_of_hevc(data: &[u8]) -> Option<Mastering> {
+    display(data, [50_000.0, 10_000.0, 10_000.0], [2, 0, 1])
+}
+
+fn display_of_av1(data: &[u8]) -> Option<Mastering> {
+    display(data, [65_536.0, 256.0, 16_384.0], [0, 1, 2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_displays() {
+        let bytes = |places: [u16; 8], light: [u32; 2]| {
+            let mut data: Vec<u8> = places.into_iter().flat_map(u16::to_be_bytes).collect();
+            data.extend(light.into_iter().flat_map(u32::to_be_bytes));
+            data
+        };
+        let places = [13250, 34500, 7500, 3000, 34000, 16000, 15635, 16450];
+        let known = display_of_hevc(&bytes(places, [10_000_000, 50])).unwrap();
+        let primaries = [(0.68, 0.32), (0.265, 0.69), (0.15, 0.06)];
+        assert_eq!(known.primaries, Some(primaries));
+        assert_eq!(known.white_point, Some((0.3127, 0.329)));
+        assert_eq!(known.luminance, Some((0.005, 1000.0)));
+        let places = [32768, 16384, 0, 0, 0, 0, 0, 0];
+        let known = display_of_av1(&bytes(places, [256_000, 16_384])).unwrap();
+        assert_eq!(known.primaries.unwrap()[0], (0.5, 0.25));
+        assert_eq!(known.luminance, Some((1.0, 1000.0)));
+        assert_eq!(
+            light(&[3, 232, 1, 144]).unwrap().content_light,
+            Some((1000, 400))
+        );
+        assert_eq!(light(&[0; 4]), None);
+        assert_eq!(display_of_hevc(&[1; 20]), None);
+    }
 }

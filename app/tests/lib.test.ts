@@ -12,6 +12,7 @@ import {
 } from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
+import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 
 const crop = { isOn: true, left: 0, top: 140, right: 0, bottom: 140 };
@@ -138,4 +139,22 @@ test('reads the colors of encoders', () => {
   );
   assert.equal(plain(line), ' 42 %  ███░░  9 fps');
   assert.deepEqual(styled(''), []);
+});
+
+test('keeps HDR metadata where it can', () => {
+  const dolbyVision = { profile: '7 FEL', result: '8.1' };
+  const file = { video: { hdr: { dolbyVision, hdr10Plus: true } } } as FileInfo;
+  const target = { encoder: 'av1', isEightBit: false, isToneMapped: false } as const;
+  const rows = hdrRows(file, target);
+  assert.deepEqual(rows.map(({ note }) => note), ['Profile 7 FEL to 8.1', '']);
+  const all = { dolbyVision: true, hdr10Plus: true };
+  assert.deepEqual(hdrJob(rows, { ...all, hdr10Plus: false }, crop), {
+    dolbyVision: true,
+    hdr10Plus: false,
+    crop: [0, 140, 0, 140],
+  });
+  for (const other of [{ encoder: 'x264' as const }, { isEightBit: true }, { isToneMapped: true }]) {
+    const job = hdrJob(hdrRows(file, { ...target, ...other }), all, { ...crop, isOn: false });
+    assert.deepEqual(job, { dolbyVision: false, hdr10Plus: false, crop: [0, 0, 0, 0] });
+  }
 });
