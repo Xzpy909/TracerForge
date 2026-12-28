@@ -30,6 +30,9 @@ pub struct Picture {
     /// Width and height of a pixel in relation to each other, if the video says
     /// it and the container may not.
     pub pixel_aspect: Option<(u32, u32)>,
+    /// Whether the first row belongs to the earlier field, if the video says
+    /// that the picture is interlaced.
+    pub is_top_first: Option<bool>,
     /// Whether parts of it are missing.
     pub is_damaged: bool,
 }
@@ -316,6 +319,10 @@ impl Adapter for H264 {
             color: self.color,
             is_chroma_at_edge: (true, false),
             pixel_aspect: None,
+            is_top_first: match frame.scan() {
+                r264_tracer::Scan::Progressive => None,
+                scan => Some(scan == r264_tracer::Scan::TopFieldFirst),
+            },
             is_damaged: frame.is_damaged(),
         }))
     }
@@ -447,6 +454,11 @@ impl Adapter for Hevc {
             planes: frame.planes.into_iter().map(plane).collect(),
             color,
             pixel_aspect: None,
+            is_top_first: match frame.scan {
+                r265_tracer::Scan::TopFieldFirst => Some(true),
+                r265_tracer::Scan::BottomFieldFirst => Some(false),
+                _ => None,
+            },
             is_damaged: frame.damaged,
         }))
     }
@@ -569,6 +581,7 @@ impl Adapter for Av1 {
                 color.chroma_position == av1_tracer::ChromaPosition::Colocated,
             ),
             pixel_aspect: None,
+            is_top_first: None,
             is_damaged: false,
         }))
     }
@@ -726,6 +739,9 @@ impl Adapter for Older {
             },
             is_chroma_at_edge: (!is_in_middle, false),
             pixel_aspect: frame.pixel_aspect(),
+            is_top_first: frame
+                .interlaced()
+                .map(|order| order == video_tracer::FieldOrder::TopFirst),
             is_damaged: frame.is_damaged(),
         }))
     }
@@ -781,6 +797,7 @@ fn picture_vpx(tag: i64, frame: &vpx_tracer::Frame) -> Picture {
         },
         is_chroma_at_edge: (true, false),
         pixel_aspect: None,
+        is_top_first: None,
         is_damaged: false,
     }
 }

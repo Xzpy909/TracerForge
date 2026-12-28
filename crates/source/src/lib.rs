@@ -167,6 +167,11 @@ impl Video {
         if picture.chroma_shift != (0, 0) {
             set(key!(c"_ChromaLocation"), Value::Int(chroma_location))?;
         }
+        // Not `_FieldBased`, because many films are marked as interlaced and are
+        // not. Resizing would then treat every second row on its own.
+        if let Some(is_top_first) = picture.is_top_first {
+            set(key!(c"TracerTopFirst"), Value::Int(is_top_first.into()))?;
+        }
         set(key!(c"_AbsoluteTime"), Value::Float(time as f64 / 1e9))?;
         let Some(mastering) = &self.shared.mastering else {
             return Ok(());
@@ -241,6 +246,8 @@ fn open(
     let mut seeker = shared.seeker.lock().unwrap_or_else(PoisonError::into_inner);
     let length = i32::try_from(seeker.index().len())?;
     let (fps_num, fps_den) = seeker.index().frame_rate();
+    // VapourSynth refuses fractions that could be shorter.
+    let (fps_num, fps_den) = shortened(fps_num.into(), fps_den.into());
     let first = seeker.picture(0).map_err(|trouble| trouble.what)?;
     drop(seeker);
     if first.depth.0 != first.depth.1 && first.planes.len() > 1 {
@@ -266,8 +273,8 @@ fn open(
     let aspect = video.map_or(1.0, |video| video.pixel_aspect);
     let info = VideoInfo {
         format: format.clone(),
-        fps_num: fps_num.into(),
-        fps_den: fps_den.into(),
+        fps_num,
+        fps_den,
         width,
         height,
         num_frames: length,

@@ -20,6 +20,7 @@
       path: project.file.path,
       script: project.previewScript,
       frame: project.frame,
+      filteredFrame: project.frame * project.factor,
       needs: { source: showsSource || isSplit, filtered: !showsSource },
     };
     untrack(() => previewer.show(request));

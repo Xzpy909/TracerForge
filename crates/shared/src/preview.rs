@@ -28,6 +28,15 @@ pub struct Output {
     pub format: String,
 }
 
+/// Whether a video is interlaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fields {
+    pub is_interlaced: bool,
+    /// Whether the first row belongs to the earlier field, if that is known.
+    pub is_top_first: Option<bool>,
+}
+
 /// A picture with red, green, blue and an unused byte for each pixel.
 pub struct Screen {
     pub width: u32,
@@ -97,6 +106,12 @@ impl Preview {
         let outputs: std::collections::BTreeMap<u32, Output> =
             serde_json::from_value(answer["outputs"].take()).map_err(broken)?;
         Ok(outputs.into_iter().collect())
+    }
+
+    /// Compares the rows of some frames.
+    pub fn fields(&mut self, output: u32) -> Result<Fields, Failure> {
+        let (mut answer, _) = self.ask(json!({ "do": "fields", "output": output }))?;
+        serde_json::from_value(answer["fields"].take()).map_err(broken)
     }
 
     pub fn frame(&mut self, output: u32, number: usize) -> Result<Screen, Failure> {

@@ -98,6 +98,17 @@ pub fn times(keep: &[RangeInclusive<usize>], index: &Index) -> Vec<(i64, i64)> {
         .collect()
 }
 
+/// The times after a filter made several pictures out of each one, as
+/// deinterlacing does.
+pub fn split(times: &[(i64, i64)], count: usize) -> Vec<(i64, i64)> {
+    let count = count as i64;
+    let pieces = times.iter().flat_map(|&(time, duration)| {
+        let place = move |number: i64| time + duration * number / count;
+        (0..count).map(move |number| (place(number), place(number + 1) - place(number)))
+    });
+    pieces.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +128,12 @@ mod tests {
         let pieces: Vec<_> = parts.pieces(150, 400).collect();
         assert_eq!(pieces, [(50, 50), (100, 50)]);
         assert_eq!(Parts::all().place(123), Some(123));
+    }
+
+    #[test]
+    fn splits_pictures() {
+        let times = [(7, 40), (47, 33)];
+        assert_eq!(split(&times, 2), [(7, 20), (27, 20), (47, 16), (63, 17)]);
+        assert_eq!(split(&times, 1), times);
     }
 }

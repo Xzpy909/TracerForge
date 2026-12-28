@@ -65,10 +65,16 @@ keep their licence files in `python/Lib/site-packages`.
 | Python | PSF-2.0 |
 | vapoursynth | LGPL-2.1-or-later |
 | vs-placebo | LGPL-2.1 |
-| vapoursynth-cas, vapoursynth-zsmooth | MIT |
+| vapoursynth-resize2 | LGPL-2.1 |
+| vapoursynth-akarin | LGPL-3.0 |
+| vapoursynth-cas, vapoursynth-vszip, vapoursynth-zsmooth, vsjetpack, jetpytools, rich, markdown-it-py, mdurl | MIT |
 | vapoursynth-eedi3, vapoursynth-mvutensils, vapoursynth-dfttest2-cpu | GPL-2.0-or-later |
 | vapoursynth-mvtools, vapoursynth-sangnom, vapoursynth-znedi3 | GPL-2.0 |
 | dfttest2, smdegrain-bis | GPL-3.0-or-later |
+| vsnoise | GPL-3.0 |
+| psutil | BSD-3-Clause |
+| Pygments | BSD-2-Clause |
+| typing-extensions | PSF-2.0 |
 | numpy | BSD-3-Clause and others |
 
 The window uses the fonts Open Sans and JetBrains Mono (SIL Open Font License 1.1).

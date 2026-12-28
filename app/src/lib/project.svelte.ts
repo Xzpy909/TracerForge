@@ -1,5 +1,5 @@
 /* A file with all that is to be done with it. */
-import type { Bars, EncoderId, FileInfo, Job, TrackInfo } from './api.ts';
+import type { Bars, EncoderId, Fields, FileInfo, Job, TrackInfo } from './api.ts';
 import {
   type Container,
   type Track,
@@ -16,7 +16,9 @@ import {
   type Filter,
   type ScriptParts,
   finalSize,
+  isField,
   kindOf,
+  pictureFactor,
   script,
 } from './filters.ts';
 import { type Hdr, hdrJob, hdrRows } from './hdr.ts';
@@ -48,6 +50,9 @@ export class Project {
   crop = $state<Crop>({ isOn: false, left: 0, top: 0, right: 0, bottom: 0 });
   /** The black bars, once they are known. */
   bars = $state.raw<Bars | null>(null);
+  /** Whether it is interlaced, once that is known. */
+  fields = $state.raw<Fields | null>(null);
+  /** Those that need whole pictures of the source come first. */
   filters = $state<Filter[]>([]);
   encoder = $state<EncoderId>('av1');
   values = $state.raw<Values>({});
@@ -116,13 +121,27 @@ export class Project {
       crop: this.crop,
       filters: this.filters,
       keep: this.cuts.map(({ first, last }) => [first, last]),
+      isTopFirst: this.fields?.isTopFirst ?? null,
     };
   }
 
   script = $derived(script(this.#parts));
   previewScript = $derived(script(this.#parts, true));
 
-  /** The number of frames in the finished video. */
+  /** How many pictures the filters make out of each one. Parts and places on
+      the timeline always count those of the source. */
+  factor = $derived.by(() => pictureFactor(this.filters));
+
+  /** Frames per second of the finished video, as a fraction. */
+  get outputFps(): [number, number] {
+    const [n, d] = this.file.video.fps;
+    return [n * this.factor, d];
+  }
+
+  /** Whether nothing is done about the two fields in each picture. */
+  isCombed = $derived.by(() => !!this.fields?.isInterlaced && !this.isUsing('Field'));
+
+  /** The number of frames of the source that stay. */
   kept = $derived.by(() => {
     const kept = this.cuts.reduce((sum, { first, last }) => sum + last - first + 1, 0);
     return kept || this.file.video.frames;
@@ -130,7 +149,7 @@ export class Project {
 
   /** The options for each time that the encoder runs. */
   passes = $derived.by(() => {
-    const zones = this.encoder === 'av1' ? zoneOptions(this.zones, this.#parts.keep) : [];
+    const zones = this.encoder === 'av1' ? zoneOptions(this.zones, this.#parts.keep, this.factor) : [];
     return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
   });
 
@@ -164,6 +183,11 @@ export class Project {
   add(name: string) {
     const { category } = kindOf({ name });
     const filter: Filter = { id: newId(), name, isOn: true, values: {} };
+    if (isField(filter)) {
+      // Once is enough.
+      this.filters = [filter, ...this.filters.filter((other) => !isField(other))];
+      return filter.id;
+    }
     const place = this.filters.findIndex(
       (other) => !other.isOn && kindOf(other).category === category,
     );
