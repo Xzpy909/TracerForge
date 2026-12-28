@@ -16,16 +16,18 @@ pub struct Tools {
     pub filters: PathBuf,
     /// The plugin that opens videos.
     pub source: PathBuf,
+    /// The program with the tracers.
+    pub tracers: PathBuf,
     pub av1enc: PathBuf,
     pub x264: PathBuf,
     pub x265: PathBuf,
 }
 
-fn program(name: &str) -> String {
+pub fn program(name: &str) -> String {
     format!("{name}{}", env::consts::EXE_SUFFIX)
 }
 
-fn source_name() -> String {
+pub fn source_name() -> String {
     let (prefix, suffix) = (env::consts::DLL_PREFIX, env::consts::DLL_SUFFIX);
     format!("{prefix}tracerforge_source{suffix}")
 }
@@ -58,6 +60,7 @@ impl Tools {
             python: python.or_else(|| in_path("python3")).unwrap_or_default(),
             filters: first(vec![home.join("filters")]).unwrap_or_default(),
             source: source.unwrap_or_default(),
+            tracers: tool("tracers"),
             av1enc: tool("av1enc"),
             x264: tool("x264"),
             x265: tool("x265"),
@@ -70,6 +73,7 @@ impl Tools {
             (&mut self.python, &own.python),
             (&mut self.filters, &own.filters),
             (&mut self.source, &own.source),
+            (&mut self.tracers, &own.tracers),
             (&mut self.av1enc, &own.av1enc),
             (&mut self.x264, &own.x264),
             (&mut self.x265, &own.x265),

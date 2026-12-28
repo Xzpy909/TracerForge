@@ -11,9 +11,10 @@ use dolby_vision::rpu::rpu_data_nlq::DoviELType;
 use dolby_vision::utils::add_start_code_emulation_prevention_3_byte;
 use hdr10plus::metadata::Hdr10PlusMetadata;
 use hdr10plus::metadata_json::generate_json;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tracerforge_media::units::{hevc_length, nals, obus, sei_messages};
 use tracerforge_media::{Codec, Index, Seeker, Source, Stream};
+use tracerforge_shared::job::HdrJob;
 
 use crate::coded::Extra;
 
@@ -21,17 +22,6 @@ use crate::coded::Extra;
 const PQ: u8 = 16;
 const HLG: u8 = 18;
 const UNKNOWN: u8 = 2;
-
-/// What to carry over.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct HdrJob {
-    pub dolby_vision: bool,
-    pub hdr10_plus: bool,
-    /// What the script cuts off at the left, top, right and bottom before it
-    /// changes the size.
-    pub crop: [u32; 4],
-}
 
 /// What a video has, for the window.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

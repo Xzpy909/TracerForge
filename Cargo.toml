@@ -1,23 +1,25 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "app/src-tauri"]
-default-members = ["crates/*"]
+members = ["crates/*"]
+# The window has a workspace of its own, because it is built without the tracers.
+exclude = ["app"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-# The tracers, each pinned to a commit of its main branch.
-aac-tracer = { git = "https://github.com/Xzpy909/aac-tracer", rev = "32f4e92269d6d1571befc2e7fd58477233e0b0a4" }
-av1-tracer = { git = "https://github.com/Xzpy909/av1-tracer", rev = "27fe31c07898c83b9e829e15d81101d1e68ee730" }
-flac-tracer = { git = "https://github.com/Xzpy909/flac-tracer", rev = "7aeb940c1bbe00128d4194950216d6a55fbb1b33" }
-mkv-tracer = { git = "https://github.com/Xzpy909/mkv-tracer", rev = "dc3b572aa33fb054fd92ffa1dc716fe424d0984a" }
-mp4-tracer = { git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }
-opus-tracer = { git = "https://github.com/Xzpy909/opus-tracer", rev = "920814727826dbfaabd9ae4691fa24973f37a05b" }
-r264-tracer = { git = "https://github.com/Xzpy909/r264-tracer", rev = "363e7f31f5dcc33e59dc52460b3534dda1a03de4" }
-r265-tracer = { git = "https://github.com/Xzpy909/r265-tracer", rev = "1c8e127a4c95f679faacb04462599464fc7b4256" }
-vpx-tracer = { git = "https://github.com/Xzpy909/vpx-tracer", rev = "1c6eaba38dbaedf2656ac7bf3cc5dddc5effc3c8" }
+# The tracers. Cargo.lock says which commit of each is built. The window writes these
+# lines when it updates them (crates/shared/src/update.rs), so each stays on one line.
+aac-tracer = { git = "https://github.com/Xzpy909/aac-tracer", branch = "main" }
+av1-tracer = { git = "https://github.com/Xzpy909/av1-tracer", branch = "main" }
+flac-tracer = { git = "https://github.com/Xzpy909/flac-tracer", branch = "main" }
+mkv-tracer = { git = "https://github.com/Xzpy909/mkv-tracer", branch = "main" }
+mp4-tracer = { git = "https://github.com/Xzpy909/mp4-tracer", branch = "main" }
+opus-tracer = { git = "https://github.com/Xzpy909/opus-tracer", branch = "main" }
+r264-tracer = { git = "https://github.com/Xzpy909/r264-tracer", branch = "main" }
+r265-tracer = { git = "https://github.com/Xzpy909/r265-tracer", branch = "main" }
+vpx-tracer = { git = "https://github.com/Xzpy909/vpx-tracer", branch = "main" }
 
 # The parts of dovi_tool and hdr10plus_tool that know the formats.
 dolby_vision = "3.5"
@@ -25,8 +27,8 @@ hdr10plus = { version = "2.1", features = ["json"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tracerforge-engine = { path = "crates/engine" }
 tracerforge-media = { path = "crates/media" }
+tracerforge-shared = { path = "crates/shared" }
 
 # The tracers are far too slow without optimization.
 [profile.dev.package."*"]

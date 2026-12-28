@@ -14,6 +14,7 @@ import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/en
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
+import { newTracers } from '../src/lib/tracers.ts';
 
 const crop = { isOn: true, left: 0, top: 140, right: 0, bottom: 140 };
 const size = { width: 1920, height: 1080 };
@@ -157,4 +158,17 @@ test('keeps HDR metadata where it can', () => {
     const job = hdrJob(hdrRows(file, { ...target, ...other }), all, { ...crop, isOn: false });
     assert.deepEqual(job, { dolbyVision: false, hdr10Plus: false, crop: [0, 0, 0, 0] });
   }
+});
+
+test('finds tracers to update', () => {
+  const sources: [string, string][] = [
+    ['aac-tracer', 'main'],
+    ['av1-tracer', ''],
+    ['mkv-tracer', 'D:\\code\\mkv-tracer'],
+  ];
+  const versions = { 'aac-tracer': 'a', 'av1-tracer': 'b', 'mkv-tracer': 'c' };
+  assert.deepEqual(newTracers(sources, versions, null), []);
+  assert.deepEqual(newTracers(sources, versions, versions), ['mkv-tracer']);
+  const latest = { ...versions, 'av1-tracer': 'd' };
+  assert.deepEqual(newTracers(sources, versions, latest), ['av1-tracer', 'mkv-tracer']);
 });

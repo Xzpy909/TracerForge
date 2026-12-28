@@ -1,7 +1,11 @@
+# A workspace of its own: this is built without the tracers, so they can be replaced
+# while it runs.
+[workspace]
+
 [package]
 name = "tracerforge"
-version.workspace = true
-edition.workspace = true
+version = "0.1.0"
+edition = "2024"
 description = "Filter and encode videos with VapourSynth and the tracers"
 
 [[bin]]
@@ -12,12 +16,23 @@ path = "src/main.rs"
 tauri-build = "2"
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tracerforge-engine.workspace = true
+tracerforge-shared = { path = "../../crates/shared" }
 
 [features]
 # Uses the built pages instead of a server that builds them on the fly.
 custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+
+# For quick builds while working on the program.
+[profile.fast]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = true

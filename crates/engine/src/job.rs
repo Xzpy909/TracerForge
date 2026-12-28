@@ -7,233 +7,29 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tracerforge_media::{
     Chapter, Color, Index, Mastering, Origin, Source, StreamDates, Tag, obstacle,
 };
+use tracerforge_shared::job::{Action, Chapters, Control, Encoder, HdrJob, Job, Phase, Picture};
+use tracerforge_shared::tools::{Tools, media_type, quiet, read};
 
 use crate::coded;
 use crate::file::main_video;
-use crate::hdr::{self, Dolby, Dynamic, Fitted, HdrJob};
+use crate::hdr::{self, Dolby, Dynamic, Fitted};
 use crate::mkv::{Extras, File};
 use crate::mux::{self, Container};
 use crate::parts::{self, Parts};
 use crate::sound::{self, Target};
-use crate::tools::{Tools, media_type, quiet, read};
 use crate::track::{Look, Samples, Store, Track, VideoLook};
 use crate::y4m::{self, Format};
 
-/// Everything there is to know about a job.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Job {
-    pub source: PathBuf,
-    pub target: PathBuf,
-    /// Whether to replace a file with the name of the target.
-    #[serde(default)]
-    pub overwrite: bool,
-    /// The VapourSynth script, with the cuts.
-    pub script: String,
-    /// The first and the last frame of each part to keep. All, if it is empty.
-    #[serde(default)]
-    pub keep: Vec<(usize, usize)>,
-    pub encoder: Encoder,
-    /// The options for each time that the encoder runs.
-    pub passes: Vec<Vec<String>>,
-    pub tracks: Vec<TrackJob>,
-    pub container: ContainerJob,
-    #[serde(default)]
-    pub hdr: HdrJob,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Encoder {
-    Av1,
-    X264,
-    X265,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackJob {
-    pub index: usize,
-    pub action: Action,
-    /// Kilobits per second, for Opus.
-    #[serde(default)]
-    pub kbps: u32,
-    pub name: Option<String>,
-    pub language: Option<String>,
-    #[serde(default)]
-    pub is_default: bool,
-    #[serde(default)]
-    pub is_forced: bool,
-    /// In milliseconds.
-    #[serde(default)]
-    pub delay: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Action {
-    Copy,
-    Opus,
-    Flac,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ContainerJob {
-    pub is_mp4: bool,
-    pub title: Option<String>,
-    pub video_name: Option<String>,
-    pub video_language: Option<String>,
-    pub chapters: Chapters,
-    pub tags: Vec<(String, String)>,
-    /// Whether to copy dates, the place, the device and other tags of the source.
-    pub keeps_origin: bool,
-    /// Which attachments of the source to keep, by their place.
-    pub kept_attachments: Vec<usize>,
-    pub added_attachments: Vec<PathBuf>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Chapters {
-    #[default]
-    Source,
-    File(PathBuf),
-    None,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Phase {
-    #[default]
-    Waiting,
-    /// Looks through the source.
-    Reading,
-    Encoding,
-    /// Writes the finished file.
-    Writing,
-    Done,
-    Failed,
-    Cancelled,
-}
-
-/// How far a job is.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    pub phase: Phase,
-    /// The part of the phase that is done, from 0 to 1.
-    pub done: f64,
-    pub frames: usize,
-    pub all_frames: usize,
-    pub pass: usize,
-    pub passes: usize,
-    /// Frames per second of the video, and how many are encoded in a second.
-    pub frame_rate: f64,
-    pub speed: f64,
-    /// Without pauses.
-    pub seconds: f64,
-    /// The size of the video so far, then that of the finished file.
-    pub bytes: u64,
-    /// The frame of the source that the encoder gets.
-    pub source_frame: usize,
-    /// Goes up with each new picture.
-    pub picture: u64,
-    pub error: Option<String>,
-}
-
-/// Something to look at while a job runs.
-#[derive(Debug, Clone, Default)]
-pub struct Picture {
-    pub width: u32,
-    pub height: u32,
-    /// Red, green, blue and an unused byte for each pixel.
-    pub pixels: Vec<u8>,
-}
-
-/// What a job says about itself, and what it is told.
-#[derive(Default)]
-pub struct Control {
-    status: Mutex<Status>,
-    text: Mutex<Text>,
-    picture: Mutex<Picture>,
-    is_cancelled: AtomicBool,
-    is_paused: AtomicBool,
-}
-
-/// The output of the encoder, and what TracerForge adds.
-#[derive(Debug, Clone, Default)]
-pub struct Text {
-    pub lines: Vec<String>,
-    /// A line that is replaced again and again.
-    pub live: String,
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-impl Control {
-    pub fn status(&self) -> Status {
-        lock(&self.status).clone()
-    }
-
-    /// The lines from a number on, and the live one.
-    pub fn text(&self, from: usize) -> Text {
-        let text = lock(&self.text);
-        Text {
-            lines: text.lines.get(from..).unwrap_or_default().to_vec(),
-            live: text.live.clone(),
-        }
-    }
-
-    pub fn picture(&self) -> Picture {
-        lock(&self.picture).clone()
-    }
-
-    pub fn cancel(&self) {
-        self.is_cancelled.store(true, Ordering::Relaxed);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.is_cancelled.load(Ordering::Relaxed)
-    }
-
-    pub fn pause(&self, is_paused: bool) {
-        self.is_paused.store(is_paused, Ordering::Relaxed);
-    }
-
-    fn update(&self, change: impl FnOnce(&mut Status)) {
-        change(&mut lock(&self.status));
-    }
-
-    fn say(&self, line: impl Into<String>) {
-        lock(&self.text).lines.push(line.into());
-    }
-
-    /// Waits during a pause, and returns how long it was.
-    fn wait(&self) -> Duration {
-        let start = Instant::now();
-        while self.is_paused.load(Ordering::Relaxed) && !self.is_cancelled() {
-            thread::sleep(Duration::from_millis(100));
-        }
-        start.elapsed()
-    }
-
-    fn check(&self) -> Result<(), String> {
-        match self.is_cancelled() {
-            true => Err("cancelled".into()),
-            false => Ok(()),
-        }
-    }
 }
 
 fn text(error: impl ToString) -> String {
@@ -1085,11 +881,11 @@ fn encode(
                             fs::metadata(workshop.path(output)).map_or(0, |facts| facts.len());
                         let is_bt709 = found.color().guess(format.width, format.height).matrix != 6;
                         let (width, height, pixels) = format.thumbnail(&frame, 960, is_bt709);
-                        *lock(&control.picture) = Picture {
+                        control.show(Picture {
                             width,
                             height,
                             pixels,
-                        };
+                        });
                         control.update(|status| {
                             status.frames = count;
                             status.done = count as f64 / found.frames.max(1) as f64;
@@ -1114,7 +910,7 @@ fn encode(
                     break result;
                 }
                 thread::sleep(GLANCE);
-                if !control.is_paused.load(Ordering::Relaxed) {
+                if !control.is_paused() {
                     elapsed += glance.elapsed();
                 }
                 glance = Instant::now();
@@ -1243,7 +1039,7 @@ fn listen(output: impl Read, control: &Control) {
         if has_returned && byte != b'\n' {
             let live = String::from_utf8_lossy(&line).trim_end().to_owned();
             if !live.is_empty() {
-                lock(&control.text).live = live;
+                control.write(|text| text.live = live);
             }
             line.clear();
         }
@@ -1251,22 +1047,23 @@ fn listen(output: impl Read, control: &Control) {
         match byte {
             b'\r' => {}
             b'\n' => {
-                let mut text = lock(&control.text);
-                text.live.clear();
-                text.lines
-                    .push(String::from_utf8_lossy(&line).trim_end().to_owned());
-                drop(text);
+                control.write(|text| {
+                    text.live.clear();
+                    text.lines
+                        .push(String::from_utf8_lossy(&line).trim_end().to_owned());
+                });
                 line.clear();
             }
             _ => line.push(byte),
         }
     }
-    let mut text = lock(&control.text);
-    text.live.clear();
-    if !line.is_empty() {
-        text.lines
-            .push(String::from_utf8_lossy(&line).trim_end().to_owned());
-    }
+    control.write(|text| {
+        text.live.clear();
+        if !line.is_empty() {
+            text.lines
+                .push(String::from_utf8_lossy(&line).trim_end().to_owned());
+        }
+    });
 }
 
 /// Measures the speed.
@@ -1326,11 +1123,6 @@ impl Clock {
             0.0
         })
     }
-}
-
-/// Starts a job in the background.
-pub fn start(job: Job, tools: Tools, control: Arc<Control>) -> thread::JoinHandle<()> {
-    thread::spawn(move || run(&job, &tools, &control))
 }
 
 #[cfg(test)]

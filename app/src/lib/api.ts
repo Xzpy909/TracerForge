@@ -123,9 +123,21 @@ export interface Programs {
   python: string;
   filters: string;
   source: string;
+  tracers: string;
   av1enc: string;
   x264: string;
   x265: string;
+}
+
+export type Versions = Record<string, string>;
+
+export interface Tracers {
+  /** Whether their code is there. */
+  canUpdate: boolean;
+  /** The name of each, and the branch, commit or folder that it comes from. */
+  sources: [string, string][];
+  /** The versions in use. */
+  versions: Versions;
 }
 
 async function picture(command: string, args: Record<string, unknown>): Promise<ImageData | null> {
@@ -156,6 +168,13 @@ export const jobPicture = (id: number) => picture('job_picture', { id });
 /** The programs in use, and those that the user chose. */
 export const programs = () => invoke<[Programs, Programs]>('programs');
 export const setPrograms = (own: Partial<Programs>) => invoke<void>('set_programs', { own });
+
+export const tracers = () => invoke<Tracers>('tracers');
+/** The versions that an update would get. */
+export const checkTracers = (sources: Record<string, string>) =>
+  invoke<Versions>('check_tracers', { sources });
+export const updateTracers = (sources: Record<string, string>) =>
+  invoke<Tracers>('update_tracers', { sources });
 
 export const loadSettings = () => invoke<unknown>('load_settings');
 export const saveSettings = (settings: unknown) => invoke<void>('save_settings', { settings });

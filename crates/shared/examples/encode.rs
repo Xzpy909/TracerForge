@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs, process, thread};
 
-use tracerforge_engine::job::{Control, Job, Phase, start};
-use tracerforge_engine::tools::Tools;
+use tracerforge_shared::job::{Control, Job, Phase};
+use tracerforge_shared::program;
+use tracerforge_shared::tools::Tools;
+use tracerforge_shared::update;
 
 fn main() {
     let arguments: Vec<String> = env::args().collect();
@@ -17,9 +19,14 @@ fn main() {
     };
     let job: Job = serde_json::from_slice(&fs::read(job).expect("the job can be read"))
         .expect("the job is right");
-    let tools = Tools::find(Path::new(home));
+    let home = Path::new(home);
+    let mut tools = Tools::find(home);
+    if let Some(build) = update::newest(home) {
+        tools = tools.with(&build);
+    }
     let control = Arc::new(Control::default());
-    let thread = start(job, tools, control.clone());
+    let told = control.clone();
+    let thread = thread::spawn(move || program::run(&job, &tools, &told));
     let mut shown = 0;
     let mut is_done = false;
     while !is_done {

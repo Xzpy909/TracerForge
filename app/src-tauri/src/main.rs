@@ -5,6 +5,7 @@
 
 mod queue;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -13,28 +14,32 @@ use std::{env, fs, thread};
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
-use tracerforge_engine::bars::{self, Bars};
-use tracerforge_engine::file::{self, FileInfo};
-use tracerforge_engine::job::Job;
-use tracerforge_engine::preview::{Failure, Output, Preview, Screen};
-use tracerforge_engine::tools::Tools;
+use tracerforge_shared::bars::{self, Bars};
+use tracerforge_shared::job::Job;
+use tracerforge_shared::preview::{Failure, Output, Preview, Screen};
+use tracerforge_shared::tools::Tools;
+use tracerforge_shared::{program, update};
 
 use crate::queue::{Queue, QueueState};
 
 struct App {
+    home: PathBuf,
     /// What was found by itself.
-    found: Tools,
+    found: Mutex<Tools>,
     /// The places that the user chose.
     own: Mutex<Tools>,
     preview: Mutex<Option<Preview>>,
     queue: Arc<Queue>,
     settings: PathBuf,
+    /// Held while Cargo works, because it can only do one thing at a time.
+    updating: Mutex<()>,
 }
 
 impl App {
     fn tools(&self) -> Tools {
+        let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
         let own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
-        self.found.clone().with(&own)
+        found.clone().with(&own)
     }
 
     /// Asks the preview, and starts it before if necessary.
@@ -83,21 +88,12 @@ struct Opening {
 }
 
 #[tauri::command]
-async fn open_file(app: AppHandle, path: String) -> Result<FileInfo, String> {
+async fn open_file(app: AppHandle, path: String) -> Result<serde_json::Value, String> {
     let handle = app.clone();
-    away(app, move |_| {
-        let mut shown = Instant::now();
-        file::describe(Path::new(&path), |done| {
-            if shown.elapsed() > Duration::from_millis(100) {
-                shown = Instant::now();
-                let _ = handle.emit(
-                    "opening",
-                    Opening {
-                        path: path.clone(),
-                        done,
-                    },
-                );
-            }
+    away(app, move |app| {
+        program::describe(&app.tools(), Path::new(&path), |done| {
+            let path = path.clone();
+            let _ = handle.emit("opening", Opening { path, done });
         })
     })
     .await
@@ -205,6 +201,71 @@ fn set_programs(app: State<App>, own: Tools) {
     *app.preview.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
+/// What the window shows about the tracers.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tracers {
+    /// Whether their code is there.
+    can_update: bool,
+    /// The name of each, and the branch, commit or folder that it comes from.
+    sources: Vec<(String, String)>,
+    /// The versions in use.
+    versions: BTreeMap<String, String>,
+}
+
+fn describe_tracers(app: &App) -> Result<Tracers, String> {
+    let versions = program::versions(&app.tools())?;
+    let sources = update::sources(&app.home.join("source"));
+    Ok(Tracers {
+        can_update: sources.is_ok(),
+        sources: sources.unwrap_or_else(|_| {
+            let names = versions.keys().cloned();
+            names.map(|name| (name, String::new())).collect()
+        }),
+        versions,
+    })
+}
+
+#[tauri::command]
+async fn tracers(app: AppHandle) -> Result<Tracers, String> {
+    away(app, describe_tracers).await
+}
+
+/// The versions that an update would get.
+#[tauri::command]
+async fn check_tracers(
+    app: AppHandle,
+    sources: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    away(app, move |app| {
+        let _turn = app.updating.lock().unwrap_or_else(PoisonError::into_inner);
+        update::check(&app.home, &sources)
+    })
+    .await
+}
+
+/// Builds the newest tracers and uses them from now on. A job that runs goes on
+/// with those that it started with.
+#[tauri::command]
+async fn update_tracers(
+    app: AppHandle,
+    sources: BTreeMap<String, String>,
+) -> Result<Tracers, String> {
+    away(app, move |app| {
+        let _turn = app.updating.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = update::update(&app.home, &sources)?;
+        let old = {
+            let mut found = app.found.lock().unwrap_or_else(PoisonError::into_inner);
+            let changed = found.clone().with(&new);
+            std::mem::replace(&mut *found, changed)
+        };
+        app.queue.replace(&old, &new);
+        *app.preview.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        describe_tracers(app)
+    })
+    .await
+}
+
 #[tauri::command]
 fn load_settings(app: State<App>) -> Option<serde_json::Value> {
     serde_json::from_slice(&fs::read(&app.settings).ok()?).ok()
@@ -249,12 +310,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let settings = app.path().app_config_dir()?.join("settings.json");
+            let home = home();
+            update::clean(&home);
+            let mut found = Tools::find(&home);
+            if let Some(build) = update::newest(&home) {
+                found = found.with(&build);
+            }
             app.manage(App {
-                found: Tools::find(&home()),
+                home,
+                found: Mutex::new(found),
                 own: Mutex::default(),
                 preview: Mutex::default(),
                 queue: Queue::start(),
                 settings,
+                updating: Mutex::default(),
             });
             Ok(())
         })
@@ -284,6 +353,9 @@ fn main() {
             job_picture,
             programs,
             set_programs,
+            tracers,
+            check_tracers,
+            update_tracers,
             load_settings,
             save_settings,
             first_files
