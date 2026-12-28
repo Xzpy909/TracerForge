@@ -5,11 +5,15 @@
     KINDS,
     type Filter,
     type FilterKind,
+    type Setting,
     cropped,
+    isField,
     kindOf,
     settingValue,
+    settingsOf,
     sizeAfter,
   } from '../lib/filters.ts';
+  import { frameRate } from '../lib/format.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
   import { type FilterPreset, hasSameFilters } from '../lib/presets.ts';
   import { type Project, toChoices } from '../lib/project.svelte.ts';
@@ -29,10 +33,21 @@
   });
   const cropSize = $derived(cropped(project.file.video, project.crop));
 
-  function note(filter: Filter, place: number): string {
+  /** Says what "Auto" has found. */
+  function choiceName(setting: Setting, name: string): string {
+    const isTopFirst = project.fields?.isTopFirst ?? null;
+    if (setting.key !== 'order' || name !== 'Auto' || isTopFirst === null) return name;
+    return isTopFirst ? 'Auto, top first' : 'Auto, bottom first';
+  }
+
+  function note(filter: Filter): string {
     const kind = kindOf(filter);
     if (!filter.isOn) return '';
-    if (kind.category === 'Resize') return `${sizes[place].width}×${sizes[place].height}`;
+    if (isField(filter)) return `${frameRate(project.outputFps)} fps`;
+    if (kind.category === 'Resize') {
+      const { width, height } = sizes[project.filters.indexOf(filter)];
+      return `${width}×${height}`;
+    }
     const setting = kind.settings.find(({ key }) => key === kind.main);
     if (!setting) return '';
     const value = settingValue(filter, setting);
@@ -73,6 +88,8 @@
   function filterItems(filter: Filter): MenuItem[] {
     const { filters } = project;
     const place = filters.findIndex(({ id }) => id === filter.id);
+    // What puts the fields in order stays in front of everything else.
+    const isFirst = place === 0 || isField(filters[place - 1]);
     const swap = (other: number) => {
       [filters[place], filters[other]] = [filters[other], filters[place]];
     };
@@ -85,10 +102,10 @@
     };
     return [
       ...kindItems(kindsOf(kindOf(filter).category), filter.name, change),
-      { text: 'Move up', hasLine: true, isDisabled: place === 0, run: () => swap(place - 1) },
+      { text: 'Move up', hasLine: true, isDisabled: isFirst, run: () => swap(place - 1) },
       {
         text: 'Move down',
-        isDisabled: place === filters.length - 1,
+        isDisabled: place === filters.length - 1 || isField(filter),
         run: () => swap(place + 1),
       },
       { text: 'Remove', run: () => filters.splice(place, 1) },
@@ -111,6 +128,59 @@
   }
 </script>
 
+{#snippet row(filter: Filter)}
+  {const kind = $derived(kindOf(filter))}
+  {const isOpen = $derived(app.editing === filter.id && filter.isOn)}
+  <div class={['filter', { off: !filter.isOn }]}>
+    <input type="checkbox" aria-label={filter.name} bind:checked={filter.isOn} />
+    <span class="category">{kind.category}</span>
+    <button
+      class="quiet name cut"
+      onclick={(event) => app.showMenu(event, () => filterItems(filter))}
+    >
+      {kind.path?.[0] === 'Tonemap' ? 'Tonemap, placebo' : filter.name}
+    </button>
+    <span class="mono muted">{note(filter)}</span>
+    <button class="link edit" aria-expanded={isOpen} onclick={() => edit(filter)}>
+      {isOpen ? 'Close' : 'Edit'}
+    </button>
+  </div>
+  {#if isOpen}
+    <div class="settings">
+      {#each settingsOf(filter) as setting (setting.key)}
+        {const value = $derived(settingValue(filter, setting))}
+        <div class="row">
+          <span class={['cut', { changed: setting.key in filter.values }]} title={setting.argument}>
+            {setting.label}
+          </span>
+          {#if setting.choices}
+            <select
+              aria-label={setting.label}
+              {value}
+              onchange={(event) =>
+                set(filter, setting.key, setting.initial, Number(event.currentTarget.value))}
+            >
+              {#each setting.choices as [name], number (name)}
+                <option value={number}>{choiceName(setting, name)}</option>
+              {/each}
+            </select>
+          {:else}
+            <NumberField
+              label={setting.label}
+              {value}
+              range={setting.range}
+              onchange={(value) => set(filter, setting.key, setting.initial, value)}
+            />
+          {/if}
+        </div>
+      {/each}
+      {#if Object.keys(filter.values).length}
+        <button class="link reset" onclick={() => (filter.values = {})}>Reset</button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 <section class="card">
   <header>
     <b>Filters</b>
@@ -128,6 +198,15 @@
     <span class="category">Source</span>
     <span class="name fixed">Tracer source</span>
   </div>
+  {#if project.isCombed}
+    <div class="filter hint">
+      <span class="grow">Interlaced video</span>
+      <button class="link" onclick={() => project.add('QTGMC')}>Add QTGMC</button>
+    </div>
+  {/if}
+  {#each project.filters.filter(isField) as filter (filter.id)}
+    {@render row(filter)}
+  {/each}
   <div class={['filter', { off: !project.crop.isOn }]}>
     <input type="checkbox" aria-label="Crop" bind:checked={project.crop.isOn} />
     <span class="category">Crop</span>
@@ -138,57 +217,8 @@
     <button class="link edit" onclick={crop}>Edit</button>
   </div>
 
-  {#each project.filters as filter, place (filter.id)}
-    {const kind = $derived(kindOf(filter))}
-    {const isOpen = $derived(app.editing === filter.id && filter.isOn)}
-    <div class={['filter', { off: !filter.isOn }]}>
-      <input type="checkbox" aria-label={filter.name} bind:checked={filter.isOn} />
-      <span class="category">{kind.category}</span>
-      <button
-        class="quiet name cut"
-        onclick={(event) => app.showMenu(event, () => filterItems(filter))}
-      >
-        {kind.path?.[0] === 'Tonemap' ? 'Tonemap, placebo' : filter.name}
-      </button>
-      <span class="mono muted">{note(filter, place)}</span>
-      <button class="link edit" aria-expanded={isOpen} onclick={() => edit(filter)}>
-        {isOpen ? 'Close' : 'Edit'}
-      </button>
-    </div>
-    {#if isOpen}
-      <div class="settings">
-        {#each kind.settings as setting (setting.key)}
-          {const value = $derived(settingValue(filter, setting))}
-          <div class="row">
-            <span class={['cut', { changed: setting.key in filter.values }]} title={setting.argument}>
-              {setting.label}
-            </span>
-            {#if setting.choices}
-              <select
-                aria-label={setting.label}
-                {value}
-                onchange={(event) =>
-                  set(filter, setting.key, setting.initial, Number(event.currentTarget.value))}
-              >
-                {#each setting.choices as [name], number (name)}
-                  <option value={number}>{name}</option>
-                {/each}
-              </select>
-            {:else}
-              <NumberField
-                label={setting.label}
-                {value}
-                range={setting.range}
-                onchange={(value) => set(filter, setting.key, setting.initial, value)}
-              />
-            {/if}
-          </div>
-        {/each}
-        {#if Object.keys(filter.values).length}
-          <button class="link reset" onclick={() => (filter.values = {})}>Reset</button>
-        {/if}
-      </div>
-    {/if}
+  {#each project.filters.filter((filter) => !isField(filter)) as filter (filter.id)}
+    {@render row(filter)}
   {/each}
 </section>
 
@@ -215,6 +245,11 @@
     min-height: 31px;
     align-items: center;
     gap: 9px;
+  }
+
+  .hint {
+    padding-left: 28px;
+    color: var(--muted);
   }
 
   .category {

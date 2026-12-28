@@ -165,6 +165,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     }
     let keep: Vec<RangeInclusive<usize>> = job.keep.iter().map(|&(a, b)| a..=b).collect();
     let parts = Parts::new(&keep, &index);
+    let mut times = parts::times(&keep, &index);
     let wanted = wanted_hdr(job);
     let dynamic = match wanted.dolby_vision || wanted.hdr10_plus {
         true => hdr::read(&mut source, &video, &index, &keep, &wanted, |done| {
@@ -260,6 +261,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             control,
             &workshop,
             &keep,
+            times.len(),
             dynamic.as_ref(),
             &is_stopped,
         );
@@ -283,8 +285,8 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         status.phase = Phase::Writing;
         status.done = 0.0;
     });
-    let mut times = parts::times(&keep, &index);
     let mut is_constant = index.is_constant();
+    times = parts::split(&times, factor(facts.frames, times.len()));
     if times.len() != facts.frames {
         // The script changed the number of frames, so theirs do not count.
         let (n, d) = facts.fps;
@@ -795,6 +797,7 @@ fn encode(
     control: &Control,
     workshop: &Workshop,
     keep: &[RangeInclusive<usize>],
+    kept: usize,
     dynamic: Option<&Dynamic>,
     is_stopped: &AtomicBool,
 ) -> Result<(PathBuf, Facts, Fitted), String> {
@@ -858,6 +861,7 @@ fn encode(
         if let Some(dynamic) = dynamic.filter(|_| number == 0) {
             fitted = fit_hdr(dynamic, job.encoder, &found, workshop, control)?;
         }
+        let factor = factor(found.frames, kept);
         let mut options = options.clone();
         options.extend(found.options(job.encoder, &options));
         for (name, file) in [
@@ -949,7 +953,7 @@ fn encode(
                             status.done = count as f64 / found.frames.max(1) as f64;
                             status.speed = speed;
                             status.bytes = size;
-                            status.source_frame = source_frame(keep, count - 1);
+                            status.source_frame = source_frame(keep, (count - 1) / factor);
                             status.picture += 1;
                         });
                     }
@@ -1002,6 +1006,14 @@ fn encode(
     }
     let facts = facts.ok_or("There are no options for the encoder.")?;
     Ok((workshop.path(output), facts, fitted))
+}
+
+/// How many frames the script makes out of each one of the source.
+fn factor(frames: usize, kept: usize) -> usize {
+    match frames.checked_rem(kept) {
+        Some(0) => (frames / kept).max(1),
+        _ => 1,
+    }
 }
 
 /// Which frame of the source becomes a frame of the video.

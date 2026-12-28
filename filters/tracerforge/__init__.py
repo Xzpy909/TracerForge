@@ -32,6 +32,49 @@ def _limited(planes, clip, expression):
     return [expression if plane in planes else "" for plane in _planes(clip)]
 
 
+# --- Field ---
+
+
+def qtgmc(clip, top_first=None, quality="normal", double=True, match=0, sharpness=1.0, grain=0.0):
+    """Makes whole pictures out of interlaced ones, with the QTGMC of vsjetpack.
+
+    top_first: which field is the earlier one. None takes what the video says.
+    double: gives each field its own picture, so there are twice as many.
+    match: how often to compare the result with the source, up to 3, to get
+    closer to it. Then nothing is sharpened.
+    grain: how much of the noise in the source to put back, from 0 to 1.
+    """
+    from vsaa import NNEDI3
+    from vsdeinterlace import QTempGaussMC
+
+    if clip.height % (2 << clip.format.subsampling_h):
+        raise vs.Error(f"QTGMC: a height of {clip.height} cannot be split into fields")
+    if top_first is None:
+        top_first = clip.get_frame(0).props.get("TracerTopFirst", 1)
+    clip = clip.std.SetFieldBased(2 if top_first else 1)
+
+    filters = QTempGaussMC().source_match(iterations=match)
+    if quality == "fast":
+        draw = NNEDI3(nsize=1, nns=0, qual=1)
+        radius, calm, refine = 1, 1, 0
+    elif quality == "normal":
+        draw = NNEDI3(nsize=1, nns=1, qual=1)
+        radius, calm, refine = 2, 1, 1
+    elif quality == "slow":
+        draw = NNEDI3(nsize=1, nns=4, qual=2)
+        radius, calm, refine = 2, 2, 1
+    else:
+        raise vs.Error(f"QTGMC: there is no quality {quality}")
+    # Most of the grain comes back before the last smoothing, which steadies it.
+    filters.basic(bobber=draw, tr=radius, noise_restore=0.3 * grain)
+    filters.final(tr=calm, noise_restore=0.1 * grain)
+    filters.analyze(refine=refine)
+    if not match:
+        filters.sharpen(strength=sharpness)
+    result = filters.bob(clip) if double else filters.motion_blur(fps_divisor=2).deinterlace(clip)
+    return result.std.SetFieldBased(0).std.RemoveFrameProps("TracerTopFirst")
+
+
 # --- Color ---
 
 

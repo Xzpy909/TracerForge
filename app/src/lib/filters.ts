@@ -14,6 +14,8 @@ export interface Setting {
   initial: number;
   /** Written even if it has the initial value. */
   isAlways?: boolean;
+  /** Another setting that must be at its initial value for this one to matter. */
+  without?: string;
 }
 
 export interface FilterKind {
@@ -28,8 +30,8 @@ export interface FilterKind {
   main?: string;
 }
 
-export type Category = 'Color' | 'Line' | 'Noise' | 'Resize';
-export const CATEGORIES: Category[] = ['Color', 'Line', 'Noise', 'Resize'];
+export type Category = 'Field' | 'Color' | 'Line' | 'Noise' | 'Resize';
+export const CATEGORIES: Category[] = ['Field', 'Color', 'Line', 'Noise', 'Resize'];
 
 /** A filter that is in use. */
 export interface Filter {
@@ -63,7 +65,38 @@ const toggle = (key: string, label: string, argument: string, initial: boolean):
 
 const WIDTH = number('width', 'Width', 'width', [320, 3840, 8], 1280, true);
 
+/** Which field is the earlier one. With "Auto", the pictures tell. */
+const ORDER = choice(
+  'order',
+  'Field order',
+  'top_first',
+  [['Auto', 'None'], ['Top first', 'True'], ['Bottom first', 'False']],
+  0,
+);
+
+const RATE = choice('rate', 'Frame rate', 'double', [['Doubled', 'True'], ['As the source', 'False']], 0);
+
 export const KINDS: FilterKind[] = [
+  {
+    category: 'Field',
+    name: 'QTGMC',
+    code: 'clip = tf.qtgmc(clip%args%)',
+    settings: [
+      choice(
+        'quality',
+        'Quality',
+        'quality',
+        [['Fast', '"fast"'], ['Normal', '"normal"'], ['Slow', '"slow"']],
+        1,
+        true,
+      ),
+      ORDER,
+      RATE,
+      choice('match', 'Match source', 'match', [['Off', '0'], ['Once', '1'], ['Twice', '2'], ['3 times', '3']], 0),
+      { ...number('sharpness', 'Sharpness', 'sharpness', [0, 2, 0.05], 1), without: 'match' },
+      number('grain', 'Keep grain', 'grain', [0, 1, 0.05], 0),
+    ],
+  },
   {
     category: 'Color',
     name: 'placebo',
@@ -197,6 +230,22 @@ export function settingValue(filter: Filter, setting: Setting): number {
   return filter.values[setting.key] ?? setting.initial;
 }
 
+/** The settings that change something. */
+export function settingsOf(filter: Filter): Setting[] {
+  const { settings } = kindOf(filter);
+  const isInitial = (key: string) =>
+    settings.every((other) => other.key !== key || settingValue(filter, other) === other.initial);
+  return settings.filter(({ without }) => !without || isInitial(without));
+}
+
+/** Whether a filter puts the two fields of a picture in order. That only works
+    before cropping and resizing, so these filters come first. */
+export const isField = (filter: { name: string }) => kindOf(filter).category === 'Field';
+
+/** How many pictures the filters make out of each one. */
+export const pictureFactor = (filters: Filter[]): number =>
+  filters.some((filter) => filter.isOn && isField(filter) && !settingValue(filter, RATE)) ? 2 : 1;
+
 export interface Crop {
   isOn: boolean;
   left: number;
@@ -233,10 +282,13 @@ export function finalSize(source: Size, crop: Crop, filters: Filter[]): Size {
   return filters.reduce((size, filter) => sizeAfter(filter, size), cropped(source, crop));
 }
 
-function callOf(filter: Filter, size: Size): string {
+function callOf(filter: Filter, size: Size, isTopFirst: boolean | null): string {
   const kind = kindOf(filter);
-  const args = kind.settings.flatMap((setting) => {
+  const args = settingsOf(filter).flatMap((setting) => {
     if (setting === WIDTH) return [`width=${size.width}`, `height=${size.height}`];
+    if (setting === ORDER && isTopFirst !== null && !settingValue(filter, ORDER)) {
+      return [`top_first=${isTopFirst ? 'True' : 'False'}`];
+    }
     if (!setting.isAlways && !(setting.key in filter.values)) return [];
     const value = settingValue(filter, setting);
     return [`${setting.argument}=${setting.choices?.[value][1] ?? value}`];
@@ -253,12 +305,14 @@ export interface ScriptParts {
   filters: Filter[];
   /** The first and last frames to keep. */
   keep: [number, number][];
+  /** Whether the upper field is the earlier one, if that is known. */
+  isTopFirst: boolean | null;
 }
 
 /** The script for the encoder. With `isPreview`, all frames stay, and the
     untouched source is a second output. */
 export function script(parts: ScriptParts, isPreview = false): string {
-  const { path, size, crop, filters, keep } = parts;
+  const { path, size, crop, filters, keep, isTopFirst } = parts;
   const used = filters.filter((filter) => filter.isOn);
   const lines = ['import vapoursynth as vs'];
   if (used.some((filter) => kindOf(filter).code.includes('tf.'))) {
@@ -270,14 +324,15 @@ export function script(parts: ScriptParts, isPreview = false): string {
   else if (keep.length) {
     lines.push(`clip = ${keep.map(([first, last]) => `clip[${first}:${last + 1}]`).join(' + ')}`);
   }
+  for (const filter of used.filter(isField)) lines.push(callOf(filter, size, isTopFirst));
   if (crop.isOn && crop.left + crop.top + crop.right + crop.bottom > 0) {
     const sides = `left=${crop.left}, right=${crop.right}, top=${crop.top}, bottom=${crop.bottom}`;
     lines.push(`clip = core.std.Crop(clip, ${sides})`);
   }
   let current = cropped(size, crop);
-  for (const filter of used) {
+  for (const filter of used.filter((filter) => !isField(filter))) {
     current = sizeAfter(filter, current);
-    lines.push(callOf(filter, current));
+    lines.push(callOf(filter, current, isTopFirst));
   }
   lines.push('clip.set_output()', '');
   return lines.join('\n');

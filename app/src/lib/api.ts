@@ -54,6 +54,19 @@ export interface Bars {
   bottom: number;
 }
 
+/** What some frames of a video tell. */
+export interface Findings {
+  /** The black bars, unless all frames are dark. */
+  bars: Bars | null;
+  fields: Fields;
+}
+
+export interface Fields {
+  isInterlaced: boolean;
+  /** Whether the upper field is the earlier one, if that is known. */
+  isTopFirst: boolean | null;
+}
+
 export type EncoderId = 'av1' | 'x264' | 'x265';
 
 export interface Job {
@@ -160,7 +173,7 @@ export const exists = (path: string) => invoke<boolean>('exists', { path });
 export const previewOpen = (script: string) => invoke<unknown>('preview_open', { script });
 export const previewFrame = (output: number, number: number) =>
   picture('preview_frame', { output, number });
-export const findBars = (script: string) => invoke<Bars | null>('find_bars', { script });
+export const examine = (script: string) => invoke<Findings>('examine', { script });
 
 export const queueAdd = (job: Job) => invoke<number>('queue_add', { job });
 export const queueRun = (isRunning: boolean) => invoke<void>('queue_run', { isRunning });

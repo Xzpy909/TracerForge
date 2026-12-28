@@ -1,6 +1,7 @@
 """Encodes a short clip with the filters: try_encode.py ENCODE HOME"""
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,35 @@ def try_older(encode, home, ffmpeg, folder, inputs):
             sys.exit(f"The subtitles are missing:\n{about}")
 
 
+def try_interlaced(encode, home, ffmpeg, folder):
+    """Makes two pictures out of each one of an interlaced video."""
+    source, target = folder / "tape.ts", folder / "tape.mkv"
+    inputs = ["-f", "lavfi", "-i", "testsrc2=s=720x576:r=50:d=2", "-f", "lavfi", "-i", "sine=d=2"]
+    formats = ["-vf", "tinterlace=interleave_top,setfield=tff"]
+    formats += ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-b:v", "8M", "-c:a", "mp2"]
+    subprocess.run([ffmpeg, "-v", "error", *inputs, *formats, str(source)], check=True)
+    job = {
+        "source": str(source),
+        "target": str(target),
+        "script": "import vapoursynth as vs\nimport tracerforge as tf\n\n"
+        f"clip = vs.core.tracer.Source({str(source)!r})\n"
+        "clip = clip[5:15] + clip[20:35]\n"
+        "clip = tf.qtgmc(clip, match=1, grain=0.5)\n"
+        "clip.set_output()\n",
+        "keep": [[5, 14], [20, 34]],
+        "encoder": "av1",
+        "passes": [["--quantizer", "120", "--speed", "9", "--zones", "0,19,q=60/20,49,b=0.5"]],
+        "tracks": [{"index": 1, "action": "opus"}],
+        "container": {},
+    }
+    about = run(encode, home, ffmpeg, folder, job)
+    count = [ffmpeg, "-i", str(target), "-map", "0:v", "-f", "null", "-"]
+    counted = subprocess.run(count, capture_output=True).stderr.decode()
+    frames = re.findall(r"frame= *(\d+)", counted)
+    if frames[-1:] != ["50"] or " 50 fps" not in about or "Duration: 00:00:01.0" not in about:
+        sys.exit(f"The deinterlaced video has a wrong length:\n{about}{counted}")
+
+
 def run(encode, home, ffmpeg, folder, job):
     """Runs a job, checks the finished file and describes it."""
     path = folder / "job.json"
@@ -114,6 +144,7 @@ def main(encode, home):
         if date not in about or place not in about:
             sys.exit(f"The metadata is missing:\n{about}")
     try_older(encode, home, ffmpeg, folder, inputs)
+    try_interlaced(encode, home, ffmpeg, folder)
 
 
 main(*sys.argv[1:])
