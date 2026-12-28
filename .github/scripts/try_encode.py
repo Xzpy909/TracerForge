@@ -42,7 +42,10 @@ def main(encode, home):
     source = folder / "source.mkv"
     inputs = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-f", "lavfi", "-i", "sine=d=2"]
     formats = ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac"]
-    subprocess.run([ffmpeg, "-v", "error", *inputs, *formats, str(source)], check=True)
+    # Made up, to see whether they are kept.
+    date, place = "2020-02-03T04:05:06", "+27.5000+086.5000/"
+    tags = ["-metadata", f"creation_time={date}Z", "-metadata", f"location={place}"]
+    subprocess.run([ffmpeg, "-v", "error", *inputs, *formats, *tags, str(source)], check=True)
     for is_mp4 in (False, True):
         target = folder / ("result.mp4" if is_mp4 else "result.mkv")
         job = {
@@ -53,7 +56,7 @@ def main(encode, home):
             "encoder": "av1",
             "passes": TWO_PASSES if is_mp4 else ONE_PASS,
             "tracks": [{"index": 1, "action": "opus", "kbps": 96}],
-            "container": {"isMp4": is_mp4},
+            "container": {"isMp4": is_mp4, "keepsOrigin": True},
         }
         path = folder / "job.json"
         path.write_text(json.dumps(job), encoding="utf-8")
@@ -61,6 +64,10 @@ def main(encode, home):
         # Fails if anything in the file is wrong.
         check = [ffmpeg, "-v", "error", "-xerror", "-i", str(target), "-f", "null", "-"]
         subprocess.run(check, check=True)
+        # Without an output it fails, but it describes the file first.
+        about = subprocess.run([ffmpeg, "-i", str(target)], capture_output=True).stderr.decode()
+        if date not in about or place not in about:
+            sys.exit(f"The metadata is missing:\n{about}")
 
 
 main(*sys.argv[1:])

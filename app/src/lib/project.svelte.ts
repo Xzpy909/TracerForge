@@ -72,6 +72,7 @@ export class Project {
     this.values = { ...template.values };
     this.profile = null;
     this.container.isMp4 = template.isMp4;
+    this.container.keepsOrigin = template.keepsOrigin ?? false;
     keepLanguages(this.file, this.tracks, template.languages ?? {});
   }
 

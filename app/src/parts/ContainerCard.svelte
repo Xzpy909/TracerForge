@@ -35,6 +35,13 @@
       <option value="none">None</option>
     </select>
   </div>
+  <label class="row">
+    <span>Metadata</span>
+    <span class="keep">
+      <input type="checkbox" bind:checked={container.keepsOrigin} />
+      Keep from source
+    </span>
+  </label>
   <footer>
     <button class="link" onclick={() => (app.dialog = { name: 'container' })}>Options</button>
     {#if changes}
@@ -52,6 +59,13 @@
 
   .row span {
     color: var(--soft);
+  }
+
+  .row .keep {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
   }
 
   footer {

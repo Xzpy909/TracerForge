@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use tracerforge_media::{AudioFormat, Color, Mastering, Tag};
+use tracerforge_media::{AudioFormat, Color, Mastering, StreamDates, Tag};
 
 /// A track of the finished file.
 #[derive(Debug, Clone)]
@@ -24,6 +24,8 @@ pub struct Track {
     pub pre_roll: i64,
     /// Facts about this track alone. Only MKV files have them.
     pub tags: Vec<Tag>,
+    /// Those of the source, if they are kept.
+    pub dates: StreamDates,
 }
 
 impl Track {
@@ -39,6 +41,7 @@ impl Track {
             delay: 0,
             pre_roll: 0,
             tags: Vec::new(),
+            dates: StreamDates::default(),
         }
     }
 }
@@ -55,6 +58,8 @@ pub struct VideoLook {
     pub width: u32,
     pub height: u32,
     pub pixel_aspect: (u32, u32),
+    /// How far players turn the picture clockwise: 0, 90, 180 or 270 degrees.
+    pub rotation: u32,
     /// Pictures per second, if that never changes.
     pub frame_rate: Option<(u32, u32)>,
     pub bits: u32,

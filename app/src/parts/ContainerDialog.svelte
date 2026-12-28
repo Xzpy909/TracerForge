@@ -97,6 +97,19 @@
             </span>
           </div>
         {/if}
+        <h2>Metadata of the source</h2>
+        <label class="line">
+          <input type="checkbox" bind:checked={container.keepsOrigin} />
+          <span>Keep dates, place, device and other tags</span>
+        </label>
+        {#each file.origin as [name, value], place (place)}
+          <div class={['row', { left: !container.keepsOrigin }]}>
+            <span class="cut" title={name}>{name}</span>
+            <span class="mono cut selectable" title={value}>{value}</span>
+          </div>
+        {:else}
+          <p class="muted">There is none in this file.</p>
+        {/each}
       {:else if tab === 'Attachments'}
         <h2>Attachments</h2>
         {#each file.attachments as attachment, place (place)}
@@ -193,6 +206,10 @@
 
   .row {
     grid-template-columns: 170px minmax(0, 1fr);
+  }
+
+  .left {
+    opacity: 0.45;
   }
 
   .tag {

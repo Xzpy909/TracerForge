@@ -31,6 +31,7 @@ export interface Template extends Entry {
   encoder: EncoderId;
   values: Values;
   isMp4: boolean;
+  keepsOrigin?: boolean;
   languages?: Languages;
 }
 
