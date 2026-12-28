@@ -202,7 +202,7 @@ class App {
     try {
       project = new Project(await api.openFile(path), template);
       this.projects.push(project);
-      void this.#findBars(project);
+      void this.#examine(project);
     } catch (error) {
       this.message = `${baseName(path)}: ${error}`;
     }
@@ -235,12 +235,14 @@ class App {
     this.page = page;
   }
 
-  async #findBars(project: Project) {
+  async #examine(project: Project) {
     const { path } = project.file;
     const source = JSON.stringify(path);
     const script = `import vapoursynth as vs\nvs.core.tracer.Source(${source}).set_output()\n`;
     try {
-      project.bars = await api.findBars(script);
+      const { bars, fields } = await api.examine(script);
+      project.bars = bars;
+      project.fields = fields;
     } catch {
       // The preview shows what is wrong.
     }

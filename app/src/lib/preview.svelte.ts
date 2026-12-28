@@ -5,6 +5,8 @@ export interface PreviewRequest {
   path: string;
   script: string;
   frame: number;
+  /** The same moment in the filtered video. */
+  filteredFrame: number;
   /** Which of the two pictures to show. */
   needs: { source: boolean; filtered: boolean };
 }
@@ -51,17 +53,17 @@ export class Previewer {
     this.isBusy = false;
   }
 
-  async #load({ path, script, frame, needs }: PreviewRequest) {
+  async #load({ path, script, frame, filteredFrame, needs }: PreviewRequest) {
     if (script !== this.#script) {
       await previewOpen(script);
       this.#script = script;
     }
     const sourceKey = `${path}\n${frame}`;
-    const filteredKey = `${script}\n${frame}`;
+    const filteredKey = `${script}\n${filteredFrame}`;
     const isNewSource = needs.source && sourceKey !== this.#sourceKey;
     const isNewFiltered = needs.filtered && filteredKey !== this.#filteredKey;
     const source = isNewSource ? await previewFrame(1, frame) : this.source;
-    const filtered = isNewFiltered ? await previewFrame(0, frame) : this.filtered;
+    const filtered = isNewFiltered ? await previewFrame(0, filteredFrame) : this.filtered;
     // Both change at once, or they would not fit each other.
     if (isNewSource) {
       this.source = source;

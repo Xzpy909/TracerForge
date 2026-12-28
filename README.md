@@ -11,7 +11,9 @@ encoding to AV1. x264 and x265 are used as separate programs.
   DNxHD, FFV1, DV, Motion JPEG, Theora and more. Videos in RGB do not work yet.
 - Shows source and filtered picture next to each other, with chapters on the slider.
 - Keeps the parts between cuts, crops, and finds black bars.
-- Filters: tone mapping (placebo), antialiasing, CAS, SMDegrain,
+- Notices interlaced video, as on DVDs, television and DV tapes, and deinterlaces it with
+  QTGMC. The order of the fields is found in the pictures, because files often have it wrong.
+- Filters: QTGMC, tone mapping (placebo), antialiasing, CAS, SMDegrain,
   TemporalDegrain2, and resizing with Lanczos, Spline36 and Bicubic.
 - Keeps the sound and subtitles that are wanted, one by one or by language, and
   copies them or converts sound to Opus or FLAC: AAC, MP3, AC-3, E-AC-3, DTS, TrueHD,
@@ -29,7 +31,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
 - Runs jobs one after the other and shows what the encoder says.
 - Updates itself, and its tracers from their main branches, see below.
 
-There is no deinterlacing yet. Videos from DVDs, television and DV cameras often need it.
+Films that were stretched from 24 to 30 frames per second with repeated fields cannot be
+turned back yet. QTGMC removes their comb lines, but their movement stays uneven.
 
 ## Windows
 
@@ -84,7 +87,7 @@ done, or if they do not fit any more, it uses those that it came with.
 
 ## Working on it
 
-It needs Rust, Node, and Python 3.12 or newer with the packages in
+It needs Rust, Node, and Python 3.13 or newer with the packages in
 `filters/requirements.txt`. The program looks for `filters`, `python` and `tools`
 in the folder `TRACERFORGE_HOME`, or else next to itself. `python` can be a
 virtual environment, and `tools` holds `av1enc`, and the built `tracers` and

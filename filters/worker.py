@@ -138,6 +138,10 @@ def preview():
                     screens[output] = for_screen(clips[output], request["number"])
                 size, data = show(screens[output], request["number"])
                 answer.update(size)
+            elif request["do"] == "fields":
+                from tracerforge.fields import examine
+
+                answer["fields"] = examine(clips[request["output"]])
             else:
                 raise ValueError(f"unknown request {request['do']}")
         except Exception as error:

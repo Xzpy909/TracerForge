@@ -71,6 +71,8 @@ export function firstFilterPresets(): FilterPreset[] {
     ['', 'Default', START],
     ['Anime', 'Light denoise', [use('SMDegrain', true, { thsad: 200 })]],
     ['Anime', 'Clean lines', [use('SMDegrain'), use('Antialiasing'), use('CAS')]],
+    ['DVD and TV', 'Deinterlace', [use('QTGMC')]],
+    ['DVD and TV', 'Deinterlace, same frame rate', [use('QTGMC', true, { rate: 1 })]],
     ['Film', 'Degrain', [use('TemporalDegrain2')]],
     ['Film', 'HDR to SDR', [use('placebo')]],
     ['Film', 'HDR to SDR, 1080p', [use('placebo'), use('Spline36', true, { width: 1920 })]],

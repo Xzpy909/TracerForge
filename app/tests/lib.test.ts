@@ -15,7 +15,7 @@ import {
   withoutPairs,
 } from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
-import { type Filter, finalSize, script } from '../src/lib/filters.ts';
+import { type Filter, finalSize, pictureFactor, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
 import { addedFiles, restoreTracks } from '../src/lib/session.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
@@ -27,7 +27,7 @@ const filter = (name: string, values = {}): Filter => ({ id: 1, name, isOn: true
 
 test('writes scripts', () => {
   const filters = [filter('CAS', { sharpness: 0.7 }), filter('Spline36'), filter('SMDegrain')];
-  const parts = { path: 'D:\\Moonforge.mkv', size, crop, filters, keep: [[0, 9]] as [number, number][] };
+  const parts = { path: 'D:\\Moonforge.mkv', size, crop, filters, keep: [[0, 9]] as [number, number][], isTopFirst: null };
   assert.deepEqual(finalSize(size, crop, filters), { width: 1280, height: 534 });
   assert.equal(
     script(parts),
@@ -46,6 +46,34 @@ clip.set_output()
 `,
   );
   assert.match(script(parts, true), /Source\(.*\)\nclip\.set_output\(1\)\nclip = core\.std\.Crop/);
+});
+
+test('puts fields in order before anything else', () => {
+  const parts = {
+    path: 'D:\\Calypso.vob',
+    size: { width: 720, height: 576 },
+    crop: { isOn: true, left: 8, top: 2, right: 8, bottom: 2 },
+    filters: [filter('SMDegrain'), filter('QTGMC', { sharpness: 0.5, grain: 0.4 })],
+    keep: [[25, 49]] as [number, number][],
+    isTopFirst: false,
+  };
+  const lines = (changes = {}) => script({ ...parts, ...changes }).split('\n').slice(6, 9);
+  assert.deepEqual(lines(), [
+    'clip = clip[25:50]',
+    'clip = tf.qtgmc(clip, quality="normal", top_first=False, sharpness=0.5, grain=0.4)',
+    'clip = core.std.Crop(clip, left=8, right=8, top=2, bottom=2)',
+  ]);
+  // Without knowing the order, the script asks the video.
+  assert.doesNotMatch(lines({ isTopFirst: null })[1], /top_first/);
+  // What somebody chose counts more, and matching leaves nothing to sharpen.
+  const filters = [filter('QTGMC', { order: 1, match: 2, sharpness: 0.5, rate: 1 })];
+  assert.equal(
+    lines({ filters })[1],
+    'clip = tf.qtgmc(clip, quality="normal", top_first=True, double=False, match=2)',
+  );
+  assert.equal(pictureFactor(parts.filters), 2);
+  assert.equal(pictureFactor(filters), 1);
+  assert.equal(pictureFactor([{ ...parts.filters[1], isOn: false }]), 1);
 });
 
 test('writes command lines', () => {
@@ -78,6 +106,8 @@ test('counts zones without the frames that are cut', () => {
   const keep: [number, number][] = [[50, 199], [300, 399]];
   assert.deepEqual(zoneOptions(zones, keep), ['--zones', '0,49,q=60/100,199,b=1.5']);
   assert.deepEqual(zoneOptions([], keep), []);
+  // Each frame of the source becomes two.
+  assert.deepEqual(zoneOptions(zones, keep, 2), ['--zones', '0,99,q=60/200,399,b=1.5']);
 });
 
 test('counts the languages of tracks', () => {

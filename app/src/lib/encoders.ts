@@ -263,7 +263,7 @@ export interface Zone {
 
 /** The option for zones. The encoder only sees the frames that are kept, so it
     counts without the others. */
-export function zoneOptions(zones: Zone[], keep: [number, number][]): string[] {
+export function zoneOptions(zones: Zone[], keep: [number, number][], factor = 1): string[] {
   const list = zones.flatMap(({ first, last, quality, share }) => {
     let [start, count] = [0, 0];
     for (const [from, to] of keep.length ? keep : [[0, Infinity]]) {
@@ -272,7 +272,7 @@ export function zoneOptions(zones: Zone[], keep: [number, number][]): string[] {
     }
     if (!count) return [];
     const value = share === undefined ? `q=${quality}` : `b=${share / 100}`;
-    return [`${start},${start + count - 1},${value}`];
+    return [`${start * factor},${(start + count) * factor - 1},${value}`];
   });
   return list.length ? ['--zones', list.join('/')] : [];
 }

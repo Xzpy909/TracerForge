@@ -18,7 +18,7 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tracerforge_shared::bars::{self, Bars};
 use tracerforge_shared::job::Job;
-use tracerforge_shared::preview::{Failure, Output, Preview, Screen};
+use tracerforge_shared::preview::{Failure, Fields, Output, Preview, Screen};
 use tracerforge_shared::tools::Tools;
 use tracerforge_shared::update::Places;
 use tracerforge_shared::{program, update};
@@ -148,10 +148,18 @@ async fn preview_frame(app: AppHandle, output: u32, number: usize) -> Result<Res
     Ok(picture(width, height, &pixels))
 }
 
-/// Looks for black bars in some frames of a script. It has its own process, so
-/// the preview does not wait for it.
+/// What some frames of a video tell.
+#[derive(Serialize)]
+struct Findings {
+    /// The black bars, unless all frames are dark.
+    bars: Option<Bars>,
+    fields: Fields,
+}
+
+/// Looks for black bars and interlacing in some frames of a script. It has its
+/// own process, so the preview does not wait for it.
 #[tauri::command]
-async fn find_bars(app: AppHandle, script: String) -> Result<Option<Bars>, String> {
+async fn examine(app: AppHandle, script: String) -> Result<Findings, String> {
     away(app, move |app| {
         const COUNT: usize = 6;
         let text = |failure: Failure| failure.text().to_owned();
@@ -162,7 +170,10 @@ async fn find_bars(app: AppHandle, script: String) -> Result<Option<Bars>, Strin
         let screens: Result<Vec<Screen>, Failure> = frames
             .map(|number| preview.frame(*output, number))
             .collect();
-        Ok(bars::find(&screens.map_err(text)?))
+        Ok(Findings {
+            bars: bars::find(&screens.map_err(text)?),
+            fields: preview.fields(*output).map_err(text)?,
+        })
     })
     .await
 }
@@ -606,7 +617,7 @@ fn main() {
             open_subtitles,
             preview_open,
             preview_frame,
-            find_bars,
+            examine,
             exists,
             queue_add,
             queue_run,

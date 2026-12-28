@@ -95,7 +95,7 @@
       parts.push(`${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}`, `${jobs.filter(isOver).length} finished`);
     } else if (project) {
       const { width, height } = project.size;
-      parts.push(`Output ${width}×${height}`, `${frameRate(project.file.video.fps)} fps`);
+      parts.push(`Output ${width}×${height}`, `${frameRate(project.outputFps)} fps`);
       if (project.cuts.length) parts.push(clock(project.kept / project.fps));
       parts.push(project.container.isMp4 ? 'MP4' : 'MKV', ENCODER_NAMES[project.encoder]);
     }
