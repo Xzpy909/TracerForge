@@ -101,3 +101,8 @@ cd app && npm install && npm run tauri dev
 
 `cargo test --workspace`, in `app/src-tauri` too, and `npm test` run the tests. To run a job without the
 window, see `crates/shared/examples/encode.rs`.
+
+## Credit
+
+TracerForge is by xzpy, see [NOTICE](NOTICE). [THIRD-PARTY.md](THIRD-PARTY.md) lists the work by
+others in it.
