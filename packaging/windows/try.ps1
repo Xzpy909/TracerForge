@@ -46,6 +46,7 @@ function Installed { (Get-ItemProperty $app).DisplayVersion }
 
 Check "it installs" ((Run $first "/S") -eq 0)
 Check "the program is there" ((Test-Path $exe) -and (Test-Path "$old\tools\tracers.exe"))
+Check "the notice is there" ((Test-Path "$old\NOTICE") -and (Test-Path "$old\THIRD-PARTY.md"))
 Check "nothing unfinished is left" (-not (Test-Path "$folder\versions\new-*") -and -not (Test-Path "$folder\new.exe"))
 Check "the shortcut is there" (Test-Path $shortcut)
 Check "videos have the entry" ((Get-Item "HKCU:\Software\Classes\.mkv\OpenWithProgids").Property -contains "TracerForge.Video")

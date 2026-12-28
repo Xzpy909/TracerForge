@@ -38,7 +38,7 @@ VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${APP} setup"
-VIAddVersionKey "LegalCopyright" "${APP}"
+VIAddVersionKey "LegalCopyright" "Copyright 2026 xzpy"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
