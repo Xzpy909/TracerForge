@@ -71,7 +71,10 @@ keep their licence files in `python/Lib/site-packages`.
 | dfttest2, smdegrain-bis | GPL-3.0-or-later |
 | numpy | BSD-3-Clause and others |
 
-The window uses the fonts Open Sans and JetBrains Mono (SIL Open Font License 1.1).
+The window uses the fonts Open Sans and JetBrains Mono (SIL Open Font License 1.1, in
+`Fonts.txt`). The installer adds `Licenses.txt` with the licences of all Rust libraries.
+`msvcp140.dll` in `python`, and the program in the installer that downloads WebView2, are
+from Microsoft, who let others pass them on.
 
 ## Apache License 2.0
 
