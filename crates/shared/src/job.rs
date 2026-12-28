@@ -42,7 +42,11 @@ pub enum Encoder {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackJob {
+    /// Its place in the source, or in the file with subtitles.
     pub index: usize,
+    /// The file with subtitles that it is from, if it is not from the source.
+    #[serde(default)]
+    pub file: Option<PathBuf>,
     pub action: Action,
     /// Kilobits per second, for Opus.
     #[serde(default)]
@@ -64,6 +68,8 @@ pub enum Action {
     Copy,
     Opus,
     Flac,
+    /// Turns the text of subtitles into ASS.
+    Ass,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

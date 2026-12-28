@@ -36,6 +36,58 @@ TWO_PASSES = [
 ]
 
 
+SUBTITLES = """1
+00:00:00,500 --> 00:00:01,500
+Moonforge
+"""
+
+# Older formats, and what to do with their tracks.
+OLDER = {
+    "disc.m2ts": (["-c:v", "mpeg2video", "-c:a", "ac3"], ["opus"]),
+    "tape.avi": (["-c:v", "mpeg4", "-c:a", "mp2"], ["flac"]),
+    "camera.mov": (["-c:v", "prores_ks", "-c:a", "pcm_s16le"], ["flac"]),
+    "phone.mp4": (["-c:v", "mpeg4", "-c:a", "alac", "-c:s", "mov_text"], ["opus", "ass"]),
+}
+
+
+def try_older(encode, home, ffmpeg, folder, inputs):
+    """Encodes older formats, with subtitles from a file."""
+    subtitles = folder / "added.srt"
+    subtitles.write_text(SUBTITLES, encoding="utf-8")
+    for name, (formats, actions) in OLDER.items():
+        source = folder / name
+        if "ass" in actions:
+            inputs = [*inputs, "-i", str(subtitles)]
+        subprocess.run([ffmpeg, "-v", "error", *inputs, *formats, str(source)], check=True)
+        target = folder / f"{name}.mkv"
+        tracks = [{"index": i, "action": action} for i, action in enumerate(actions, 1)]
+        job = {
+            "source": str(source),
+            "target": str(target),
+            "script": "import vapoursynth as vs\n\n"
+            f"vs.core.tracer.Source({str(source)!r}).set_output()\n",
+            "encoder": "av1",
+            "passes": [["--quantizer", "120", "--speed", "9"]],
+            "tracks": [*tracks, {"index": 0, "file": str(subtitles), "action": "ass"}],
+            "container": {},
+        }
+        about = run(encode, home, ffmpeg, folder, job)
+        if about.count("Subtitle: ass") != actions.count("ass") + 1:
+            sys.exit(f"The subtitles are missing:\n{about}")
+
+
+def run(encode, home, ffmpeg, folder, job):
+    """Runs a job, checks the finished file and describes it."""
+    path = folder / "job.json"
+    path.write_text(json.dumps(job), encoding="utf-8")
+    subprocess.run([encode, home, str(path)], check=True)
+    # Fails if anything in the file is wrong.
+    check = [ffmpeg, "-v", "error", "-xerror", "-i", job["target"], "-f", "null", "-"]
+    subprocess.run(check, check=True)
+    # Without an output it fails, but it describes the file first.
+    return subprocess.run([ffmpeg, "-i", job["target"]], capture_output=True).stderr.decode()
+
+
 def main(encode, home):
     folder = Path(tempfile.mkdtemp())
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
@@ -58,16 +110,10 @@ def main(encode, home):
             "tracks": [{"index": 1, "action": "opus", "kbps": 96}],
             "container": {"isMp4": is_mp4, "keepsOrigin": True},
         }
-        path = folder / "job.json"
-        path.write_text(json.dumps(job), encoding="utf-8")
-        subprocess.run([encode, home, str(path)], check=True)
-        # Fails if anything in the file is wrong.
-        check = [ffmpeg, "-v", "error", "-xerror", "-i", str(target), "-f", "null", "-"]
-        subprocess.run(check, check=True)
-        # Without an output it fails, but it describes the file first.
-        about = subprocess.run([ffmpeg, "-i", str(target)], capture_output=True).stderr.decode()
+        about = run(encode, home, ffmpeg, folder, job)
         if date not in about or place not in about:
             sys.exit(f"The metadata is missing:\n{about}")
+    try_older(encode, home, ffmpeg, folder, inputs)
 
 
 main(*sys.argv[1:])

@@ -25,6 +25,7 @@ use crate::mkv::{Extras, File};
 use crate::mux::{self, Container};
 use crate::parts::{self, Parts};
 use crate::sound::{self, Target};
+use crate::subtitles;
 use crate::track::{Look, Samples, Store, Track, VideoLook};
 use crate::y4m::{self, Format};
 
@@ -131,6 +132,14 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         return Err("A part to keep ends after the video.".into());
     }
     for track in &job.tracks {
+        if track.file.is_some() || track.action == Action::Ass {
+            if job.container.is_mp4 {
+                return Err("Subtitles need an MKV file.".into());
+            }
+            if track.file.is_some() {
+                continue;
+            }
+        }
         let stream = source
             .streams()
             .get(track.index)
@@ -175,6 +184,14 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     let script = workshop.path("script.vpy");
     fs::write(&script, &job.script).map_err(text)?;
 
+    let format = video.video.as_ref();
+    let (n, d) = index.frame_rate();
+    let picture = subtitles::Picture {
+        width: format.map_or(1920, |format| format.width),
+        height: format.map_or(1080, |format| format.height),
+        rate: f64::from(n) / f64::from(d),
+    };
+
     // The sound is converted while the video is encoded. What fails first ends
     // the others.
     let is_stopped = AtomicBool::new(false);
@@ -184,15 +201,43 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         is_stopped.store(true, Ordering::Relaxed);
     };
     let (encoded, sounds) = thread::scope(|scope| {
-        let converted = job.tracks.iter().map(|track| {
+        let converted = job.tracks.iter().enumerate().map(|(number, track)| {
+            let store = workshop.path(&format!("track {number}.packets"));
+            let (parts, is_stopped, fail) = (&parts, &is_stopped, &fail);
+            if track.file.is_some() || track.action == Action::Ass {
+                let stream = source.streams().get(track.index);
+                return Some(scope.spawn(move || {
+                    let is_cancelled = || is_stopped.load(Ordering::Relaxed);
+                    let read = match (&track.file, stream) {
+                        (Some(file), _) => subtitles::from_file(file, track.index, picture),
+                        (None, Some(stream)) => {
+                            subtitles::convert(&job.source, stream, picture, is_cancelled)
+                        }
+                        (None, None) => Err("it is missing".into()),
+                    };
+                    let stored = read.and_then(|(described, samples)| {
+                        let mut store = Store::create(&store).map_err(text)?;
+                        let delay = track.delay * 1_000_000;
+                        for sample in subtitles::place(&samples, parts, delay) {
+                            store.write(&sample).map_err(text)?;
+                        }
+                        Ok((described, store))
+                    });
+                    let what = || match &track.file {
+                        Some(file) => file.display().to_string(),
+                        None => format!("Track {}", track.index),
+                    };
+                    stored
+                        .map_err(|error| fail(format!("{}: {error}", what())))
+                        .ok()
+                }));
+            }
             let stream = &source.streams()[track.index];
             let target = match track.action {
-                Action::Copy => return None,
+                Action::Copy | Action::Ass => return None,
                 Action::Opus => Target::Opus(if track.kbps == 0 { 128 } else { track.kbps }),
                 Action::Flac => Target::Flac,
             };
-            let store = workshop.path(&format!("track {}.packets", track.index));
-            let (parts, is_stopped, fail) = (&parts, &is_stopped, &fail);
             Some(scope.spawn(move || {
                 let delay = track.delay * 1_000_000;
                 sound::convert(
@@ -222,7 +267,7 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         let sounds = converted.into_iter().map(|thread| match thread?.join() {
             Ok(sound) => sound,
             Err(_) => {
-                fail("A decoder of the sound crashed.".into());
+                fail("A decoder crashed.".into());
                 None
             }
         });
@@ -305,20 +350,30 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     }
     let mut tracks: Vec<(Track, Samples)> = vec![(video, coded.samples)];
     for (track, converted) in job.tracks.iter().zip(sounds) {
-        let stream = &source.streams()[track.index];
+        let stream = source.streams().get(track.index);
+        let stream = stream.filter(|_| track.file.is_none());
         let how = match track.action {
             Action::Copy => "copied".to_owned(),
+            Action::Ass => "ASS".to_owned(),
             Action::Opus => format!("Opus, {} kb/s", track.kbps),
             Action::Flac => "FLAC".to_owned(),
         };
         let language = track.language.as_deref().unwrap_or("und");
-        control.say(format!(
-            "  {}  {language}  {}, {how}",
-            track.index, stream.codec_name
-        ));
+        control.say(match (stream, &track.file) {
+            (Some(stream), _) => {
+                let name = &stream.codec_name;
+                format!("  {}  {language}  {name}, {how}", track.index)
+            }
+            (None, file) => {
+                let name = file.as_ref().and_then(|file| file.file_name());
+                let name = name.unwrap_or_default().to_string_lossy();
+                format!("  +  {language}  {name}")
+            }
+        });
         let (described, samples) = match converted {
             Some((described, store)) => (described, store.read().map_err(text)?),
             None => {
+                let stream = stream.ok_or("A track is missing.")?;
                 let described = sound::copied(stream)?;
                 let delay = track.delay * 1_000_000;
                 (
@@ -332,7 +387,10 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             language: track.language.clone(),
             is_default: track.is_default,
             is_forced: track.is_forced,
-            dates: dates(track.index),
+            dates: match stream {
+                Some(stream) => dates(stream.index),
+                None => StreamDates::default(),
+            },
             ..described
         };
         tracks.push((described, samples));

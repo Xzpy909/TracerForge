@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FileInfo } from '../src/lib/api.ts';
+import type { FileInfo, TrackInfo } from '../src/lib/api.ts';
 import {
+  actions,
   containerJob,
   countChanges,
   countLanguages,
+  fitsMp4,
   keepLanguages,
   keptLanguages,
   newContainer,
   newTrack,
+  trackKey,
+  withoutPairs,
 } from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, script } from '../src/lib/filters.ts';
@@ -78,6 +82,7 @@ test('counts zones without the frames that are cut', () => {
 test('counts the languages of tracks', () => {
   const info = {
     index: 1,
+    file: null,
     kind: 'subtitle' as const,
     codec: 'ASS',
     name: null,
@@ -113,6 +118,39 @@ test('counts the languages of tracks', () => {
   assert.deepEqual(keep({ audio: ['fra'], subtitle: ['fra'] }), [true, true, false, false]);
   assert.deepEqual(keep({ audio: [] }), [false, false, true, true]);
   assert.deepEqual(keptLanguages(file, infos.map(newTrack), 'subtitle'), ['eng', 'hun']);
+});
+
+test('takes subtitles from other files', () => {
+  const inside: TrackInfo = {
+    index: 0,
+    file: null,
+    kind: 'subtitle',
+    codec: 'Timed text',
+    language: 'eng',
+    name: null,
+    isDefault: false,
+    isForced: false,
+    canCopy: true,
+    canConvert: true,
+    fitsMp4: true,
+  };
+  const added = { ...inside, file: 'D:\\Whiplash.srt', codec: 'SRT', canCopy: false, fitsMp4: false };
+  assert.notEqual(trackKey(inside), trackKey(added));
+  assert.deepEqual(actions(inside), ['Copy', 'ASS']);
+  assert.deepEqual(actions(added), ['ASS']);
+  assert.deepEqual(actions({ ...inside, kind: 'audio' }), ['Copy', 'Opus', 'FLAC']);
+  assert.equal(fitsMp4(newTrack(inside), inside), true);
+  assert.equal(fitsMp4({ ...newTrack(inside), action: 'ASS' }, inside), false);
+  assert.equal(fitsMp4(newTrack(added), added), false);
+
+  const infos = [inside, added];
+  const file = { tracks: infos, attachments: [] } as unknown as FileInfo;
+  const { tracks } = containerJob(file, newContainer(), infos.map(newTrack));
+  assert.deepEqual(
+    tracks.map(({ index, file, action }) => [index, file, action]),
+    [[0, null, 'copy'], [0, 'D:\\Whiplash.srt', 'ass']],
+  );
+  assert.deepEqual(withoutPairs(['a.IDX', 'a.sub', 'b.sub']), ['a.IDX', 'b.sub']);
 });
 
 test('keeps metadata only if asked to', () => {

@@ -1,7 +1,7 @@
 /* The settings of the finished file. */
 import type { FileInfo, Job, TrackInfo } from './api.ts';
 
-export type Action = 'Copy' | 'Opus' | 'FLAC';
+export type Action = 'Copy' | 'Opus' | 'FLAC' | 'ASS';
 
 /** What happens to a track of the source. */
 export interface Track {
@@ -110,18 +110,33 @@ export function keepLanguages(file: FileInfo, tracks: Track[], languages: Langua
   }
 }
 
+/** Tells tracks apart, also those of added files. */
+export const trackKey = ({ file, index }: TrackInfo) => `${index} ${file ?? ''}`;
+
+/** VobSub subtitles are two files. Leaves out the second of each pair. */
+export function withoutPairs(paths: string[]): string[] {
+  const all = paths.map((path) => path.toLowerCase());
+  return paths.filter((_, i) => !all[i].endsWith('.sub') || !all.includes(all[i].replace(/sub$/, 'idx')));
+}
+
+/** Whether what becomes of a track can be in an MP4 file. */
+export const fitsMp4 = ({ action }: Track, info: TrackInfo) =>
+  action === 'Copy' ? info.fitsMp4 : action !== 'ASS';
+
 /** What can be done with a track. Nothing, if it cannot be read. */
 export function actions(track: TrackInfo): Action[] {
+  const others = track.kind === 'audio' ? (['Opus', 'FLAC'] as const) : (['ASS'] as const);
   return [
     ...(track.canCopy ? (['Copy'] as const) : []),
-    ...(track.canConvert ? (['Opus', 'FLAC'] as const) : []),
+    ...(track.canConvert ? others : []),
   ];
 }
 
 export function newTrack(info: TrackInfo): Track {
   const possible = actions(info);
-  // Sound without loss takes much room.
-  const isLarge = info.kind === 'audio' && /FLAC|PCM/.test(info.codec);
+  // Sound without loss takes much room. DTS and TrueHD stay as they are, because
+  // they can have more in them than channels.
+  const isLarge = info.kind === 'audio' && /FLAC|PCM|ALAC/.test(info.codec);
   return {
     isKept: possible.length > 0,
     action: isLarge && possible.includes('Opus') ? 'Opus' : (possible[0] ?? 'Copy'),
@@ -175,7 +190,8 @@ export function containerJob(
     return [
       {
         index: file.tracks[place].index,
-        action: track.action.toLowerCase() as 'copy' | 'opus' | 'flac',
+        file: file.tracks[place].file,
+        action: track.action.toLowerCase() as Job['tracks'][number]['action'],
         kbps: track.kbps,
         name: track.name || null,
         language: language(track.language),

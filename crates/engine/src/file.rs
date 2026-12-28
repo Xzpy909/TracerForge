@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use tracerforge_media::{
-    Chapter, Index, Source, SourceError, Stream, StreamKind, date_text, obstacle, profile,
+    Chapter, Codec, Index, Source, SourceError, Stream, StreamKind, date_text, obstacle, profile,
 };
 
 use crate::hdr::{self, HdrInfo};
@@ -47,7 +47,10 @@ pub struct VideoInfo {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInfo {
+    /// Its place in the video file, or in the file with subtitles.
     pub index: usize,
+    /// The file with subtitles that it is from.
+    pub file: Option<String>,
     /// `audio` or `subtitle`
     pub kind: &'static str,
     pub codec: String,
@@ -196,6 +199,7 @@ fn track(stream: &Stream) -> Option<TrackInfo> {
     let id = stream.codec_id.as_deref();
     Some(TrackInfo {
         index: stream.index,
+        file: None,
         kind,
         codec: format!("{}{}", stream.codec_name, channels.unwrap_or_default()),
         language: stream.language.clone(),
@@ -203,7 +207,8 @@ fn track(stream: &Stream) -> Option<TrackInfo> {
         is_default: stream.is_default,
         is_forced: stream.is_forced,
         can_copy: is_readable && id.is_some(),
-        can_convert: kind == "audio" && obstacle(stream).is_none(),
+        // ASS already is what other text becomes.
+        can_convert: obstacle(stream).is_none() && stream.codec != Codec::Ass,
         fits_mp4: id.is_some_and(|id| mp4_codec(id).is_some()),
     })
 }

@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 aac-tracer.workspace = true
+audio-tracer.workspace = true
 av1-tracer.workspace = true
 flac-tracer.workspace = true
 mkv-tracer.workspace = true
@@ -14,4 +15,7 @@ mp4-tracer.workspace = true
 opus-tracer.workspace = true
 r264-tracer.workspace = true
 r265-tracer.workspace = true
+subtitle-tracer.workspace = true
+video-container-tracer.workspace = true
+video-tracer.workspace = true
 vpx-tracer.workspace = true

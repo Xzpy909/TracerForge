@@ -27,6 +27,9 @@ pub struct Picture {
     /// Where the color samples lie in relation to those of luma, for each
     /// direction. Otherwise they lie in the middle of the luma samples.
     pub is_chroma_at_edge: (bool, bool),
+    /// Width and height of a pixel in relation to each other, if the video says
+    /// it and the container may not.
+    pub pixel_aspect: Option<(u32, u32)>,
     /// Whether parts of it are missing.
     pub is_damaged: bool,
 }
@@ -55,6 +58,73 @@ impl Plane {
             height,
             samples: Samples::Words(samples),
         }
+    }
+}
+
+/// Makes other rows out of all rows.
+fn with_rows(
+    plane: Plane,
+    width: usize,
+    change: impl Fn(&dyn Fn(usize) -> u32, usize) -> u32,
+) -> Plane {
+    let (old, height) = (plane.width.max(1), plane.height);
+    fn all<T: Copy + Into<u32>>(
+        samples: &[T],
+        old: usize,
+        width: usize,
+        change: impl Fn(&dyn Fn(usize) -> u32, usize) -> u32,
+        back: fn(u32) -> T,
+    ) -> Vec<T> {
+        let rows = samples.chunks_exact(old).flat_map(|row| {
+            let change = &change;
+            (0..width).map(move |x| back(change(&|at| row[at.min(old - 1)].into(), x)))
+        });
+        rows.collect()
+    }
+    Plane {
+        width,
+        height,
+        samples: match &plane.samples {
+            Samples::Bytes(samples) => {
+                Samples::Bytes(all(samples, old, width, change, |sample| sample as u8))
+            }
+            Samples::Words(samples) => {
+                Samples::Words(all(samples, old, width, change, |sample| sample as u16))
+            }
+        },
+    }
+}
+
+impl Plane {
+    /// Every second sample is new, in the middle between two old ones.
+    fn with_double_width(self) -> Plane {
+        let width = self.width * 2;
+        with_rows(self, width, |row, x| match x % 2 {
+            0 => row(x / 2),
+            _ => (row(x / 2) + row(x / 2 + 1)).div_ceil(2),
+        })
+    }
+
+    fn with_double_height(self) -> Plane {
+        fn doubled<T: Copy>(samples: &[T], width: usize) -> Vec<T> {
+            let rows = samples.chunks_exact(width.max(1));
+            rows.flat_map(|row| [row, row]).flatten().copied().collect()
+        }
+        Plane {
+            width: self.width,
+            height: self.height * 2,
+            samples: match &self.samples {
+                Samples::Bytes(samples) => Samples::Bytes(doubled(samples, self.width)),
+                Samples::Words(samples) => Samples::Words(doubled(samples, self.width)),
+            },
+        }
+    }
+
+    fn with_half_width(self) -> Plane {
+        let width = self.width.div_ceil(2);
+        with_rows(self, width, |row, x| {
+            (row(2 * x) + row(2 * x + 1)).div_ceil(2)
+        })
     }
 }
 
@@ -141,6 +211,7 @@ fn new_adapter(stream: &Stream) -> Result<Box<dyn Adapter>, Trouble> {
         Codec::Av1 => Box::new(Av1::new(config)),
         Codec::Vp8 => Box::new(Vp8::new()),
         Codec::Vp9 => Box::new(Vp9::new()),
+        Codec::Video(codec) => Box::new(Older::new(codec, stream)?),
         _ => return Err(Trouble::new(TroubleKind::NoTracer, "this is not video")),
     })
 }
@@ -244,6 +315,7 @@ impl Adapter for H264 {
             planes: (0..3).map(plane).collect(),
             color: self.color,
             is_chroma_at_edge: (true, false),
+            pixel_aspect: None,
             is_damaged: frame.is_damaged(),
         }))
     }
@@ -374,6 +446,7 @@ impl Adapter for Hevc {
             ),
             planes: frame.planes.into_iter().map(plane).collect(),
             color,
+            pixel_aspect: None,
             is_damaged: frame.damaged,
         }))
     }
@@ -495,6 +568,7 @@ impl Adapter for Av1 {
                 true,
                 color.chroma_position == av1_tracer::ChromaPosition::Colocated,
             ),
+            pixel_aspect: None,
             is_damaged: false,
         }))
     }
@@ -512,6 +586,156 @@ impl Adapter for Av1 {
             // If it is wrong, the packets have their own.
             let _ = self.decoder.decode(&self.header);
         }
+    }
+}
+
+/// The formats of `video-tracer`.
+struct Older {
+    decoder: video_tracer::Decoder,
+}
+
+impl Older {
+    fn new(codec: video_tracer::Codec, stream: &Stream) -> Result<Older, Trouble> {
+        let mut decoder = video_tracer::Decoder::with_threads(codec, threads());
+        if let Some(video) = &stream.video {
+            decoder.set_size(video.width as usize, video.height as usize);
+        }
+        if let Some(fourcc) = stream.fourcc {
+            decoder.set_fourcc(fourcc);
+        }
+        if let Some(bits) = stream.pixel_bits {
+            decoder.set_bits_per_pixel(bits);
+        }
+        if let Some(config) = stream.config.as_deref().filter(|config| !config.is_empty()) {
+            match decoder.configure(config).map_err(trouble_older) {
+                Err(trouble) if trouble.kind == TroubleKind::Unsupported => return Err(trouble),
+                // Most videos have the headers in the packets too.
+                _ => {}
+            }
+        }
+        Ok(Older { decoder })
+    }
+}
+
+fn trouble_older(error: video_tracer::Error) -> Trouble {
+    let kind = match error {
+        video_tracer::Error::Unsupported(_) => TroubleKind::Unsupported,
+        video_tracer::Error::Missing(_) => TroubleKind::Missing,
+        _ => TroubleKind::Damaged,
+    };
+    Trouble::new(kind, error)
+}
+
+/// The start of a frame of ProRes: its size and its name. MKV files leave it
+/// out.
+fn prores_head(data: &[u8]) -> Option<[u8; 8]> {
+    if data.get(4..8) == Some(b"icpf") {
+        return None;
+    }
+    let mut head = *b"\0\0\0\0icpf";
+    head[..4].copy_from_slice(&(data.len() as u32 + 8).to_be_bytes());
+    Some(head)
+}
+
+impl Adapter for Older {
+    fn decode(&mut self, data: &[u8], tag: i64) -> Result<(), Trouble> {
+        let head = match self.decoder.codec() {
+            video_tracer::Codec::ProRes => prores_head(data),
+            _ => None,
+        };
+        let result = match head {
+            Some(head) => self.decoder.decode(&[&head, data].concat(), Some(tag)),
+            None => self.decoder.decode(data, Some(tag)),
+        };
+        result.map_err(trouble_older)
+    }
+
+    fn next(&mut self) -> Result<Option<Picture>, Trouble> {
+        use video_tracer::{ChromaFormat, Codec};
+        let Some(frame) = self.decoder.next_frame() else {
+            return Ok(None);
+        };
+        // Encoders do not know the rare layouts, so they become the next larger
+        // one. Only 4:4:0 loses something.
+        let (chroma_shift, change): (_, fn(Plane) -> Plane) = match frame.chroma_format() {
+            ChromaFormat::Yuv420 => ((1, 1), |plane| plane),
+            ChromaFormat::Yuv422 => ((1, 0), |plane| plane),
+            ChromaFormat::Yuv440 => ((1, 1), Plane::with_half_width),
+            ChromaFormat::Yuv411 => ((1, 0), Plane::with_double_width),
+            ChromaFormat::Yuv410 => ((1, 1), |plane| {
+                plane.with_double_width().with_double_height()
+            }),
+            ChromaFormat::Yuv444 | ChromaFormat::Gray => ((0, 0), |plane| plane),
+            _ => {
+                let what = "an unknown layout of the color planes";
+                return Err(Trouble::new(TroubleKind::Unsupported, what));
+            }
+        };
+        let plane = |index| {
+            let (width, height) = frame.plane_size(index);
+            if let Some(rows) = frame.rows_16(index) {
+                return Plane::words(width, height, rows);
+            }
+            let rows = frame.rows(index).into_iter().flatten();
+            Plane {
+                width,
+                height,
+                samples: Samples::Bytes(rows.take(height).flatten().copied().collect()),
+            }
+        };
+        // The fourth one would tell how opaque the picture is.
+        let count = match frame.chroma_format() {
+            ChromaFormat::Gray => 1,
+            _ => frame.plane_count().min(3),
+        };
+        let color = frame.color();
+        // These come from MPEG-1 and JPEG, which have the color in the middle.
+        let is_in_middle = matches!(
+            self.decoder.codec(),
+            Codec::MotionJpeg
+                | Codec::H263
+                | Codec::SorensonSpark
+                | Codec::Theora
+                | Codec::Vp3
+                | Codec::Vp6
+                | Codec::Vp6Flash
+                | Codec::Vp6FlashAlpha
+                | Codec::Cinepak
+        );
+        Ok(Some(Picture {
+            tag: frame.timestamp(),
+            width: frame.width(),
+            height: frame.height(),
+            chroma_shift,
+            depth: (
+                frame.bit_depth(0),
+                frame.bit_depth(if count > 1 { 1 } else { 0 }),
+            ),
+            planes: (0..count)
+                .map(|index| match index {
+                    0 => plane(index),
+                    _ => change(plane(index)),
+                })
+                .collect(),
+            color: Color {
+                primaries: color.primaries,
+                transfer: color.transfer,
+                matrix: color.matrix,
+                // Without it, the video may only not have said it.
+                full_range: color.full_range.then_some(true),
+            },
+            is_chroma_at_edge: (!is_in_middle, false),
+            pixel_aspect: frame.pixel_aspect(),
+            is_damaged: frame.is_damaged(),
+        }))
+    }
+
+    fn flush(&mut self) {
+        self.decoder.flush();
+    }
+
+    fn reset(&mut self) {
+        self.decoder.reset();
     }
 }
 
@@ -556,6 +780,7 @@ fn picture_vpx(tag: i64, frame: &vpx_tracer::Frame) -> Picture {
             full_range: Some(frame.full_range()),
         },
         is_chroma_at_edge: (true, false),
+        pixel_aspect: None,
         is_damaged: false,
     }
 }
@@ -646,6 +871,31 @@ impl Adapter for Vp9 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_rare_layouts() {
+        let plane = |width, samples: &[u8]| Plane {
+            width,
+            height: samples.len() / width,
+            samples: Samples::Bytes(samples.to_vec()),
+        };
+        let small = plane(2, &[10, 20, 30, 50]);
+        assert_eq!(
+            small.clone().with_double_width(),
+            plane(4, &[10, 15, 20, 20, 30, 40, 50, 50])
+        );
+        assert_eq!(
+            small.with_double_height(),
+            plane(2, &[10, 20, 10, 20, 30, 50, 30, 50])
+        );
+        assert_eq!(plane(3, &[10, 20, 7]).with_half_width(), plane(2, &[15, 7]));
+    }
+
+    #[test]
+    fn completes_frames_of_prores() {
+        assert_eq!(prores_head(&[0; 12]), Some(*b"\0\0\0\x14icpf"));
+        assert_eq!(prores_head(b"\0\0\0\x0cicpf\0\0\0\0"), None);
+    }
 
     #[test]
     fn splits_packets() {

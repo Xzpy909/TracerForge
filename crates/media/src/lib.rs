@@ -2,11 +2,14 @@
 
 mod audio;
 mod details;
+pub mod headers;
 mod index;
 mod mix;
 mod origin;
+mod other;
 mod profile;
 mod source;
+mod subtitles;
 pub mod units;
 mod video;
 
@@ -16,7 +19,8 @@ pub use index::{Entry, Index, Seeker};
 pub use mix::{Mixer, Resampler, Speaker};
 pub use origin::{Dates, Fact, Movie, Origin, StreamDates, boxes, date_text, mp4_date, read_movie};
 pub use profile::profile;
-pub use source::{Source, SourceError};
+pub use source::{Source, SourceError, alac_settings, subtitle_name};
+pub use subtitles::{cues, is_text};
 pub use video::{Picture, Plane, Samples, VideoDecoder};
 
 use std::any::Any;
@@ -34,6 +38,10 @@ pub struct Stream {
     pub codec_name: String,
     /// What the decoder needs before the first packet.
     pub config: Option<Vec<u8>>,
+    /// The four letters that some containers have for the codec, for video.
+    pub fourcc: Option<[u8; 4]>,
+    /// Bits per pixel, as AVI files and what is modelled on them have it.
+    pub pixel_bits: Option<u16>,
     pub language: Option<String>,
     pub title: Option<String>,
     pub is_default: bool,
@@ -50,6 +58,31 @@ pub struct Stream {
     pub audio: Option<AudioFormat>,
     /// Why the container reader cannot give the packets of this stream.
     pub blocked: Option<String>,
+}
+
+impl Stream {
+    /// A stream about which nothing else is known.
+    fn new(index: usize, kind: StreamKind, codec: Codec, codec_name: &str) -> Stream {
+        Stream {
+            index,
+            kind,
+            codec,
+            codec_name: codec_name.to_owned(),
+            config: None,
+            fourcc: None,
+            pixel_bits: None,
+            language: None,
+            title: None,
+            is_default: false,
+            is_forced: false,
+            codec_id: None,
+            delay: 0,
+            pre_roll: 0,
+            video: None,
+            audio: None,
+            blocked: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +107,11 @@ pub enum Codec {
     Mp3,
     Ass,
     Pcm(PcmFormat),
+    /// The older kinds of video.
+    Video(video_tracer::Codec),
+    Sound(SoundCodec),
+    /// All subtitles but ASS.
+    Subtitle(subtitle_tracer::Format),
     /// There is no tracer for it.
     Other,
 }
@@ -91,9 +129,27 @@ impl Codec {
             Codec::Flac => "flac-tracer",
             Codec::Mp3 => "mp3-tracer",
             Codec::Ass => "ass-tracer",
+            Codec::Video(_) => "video-tracer",
+            Codec::Sound(_) => "audio-tracer",
+            Codec::Subtitle(_) => "subtitle-tracer",
             Codec::Pcm(_) | Codec::Other => return None,
         })
     }
+}
+
+/// The kinds of sound that `audio-tracer` decodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundCodec {
+    /// Also E-AC-3.
+    Ac3,
+    Alac,
+    Dts,
+    Mp1,
+    Mp2,
+    TrueHd,
+    Vorbis,
+    /// The configuration is a `WAVEFORMATEX`.
+    Wma,
 }
 
 /// How uncompressed sound is stored.
@@ -183,6 +239,8 @@ pub struct Packet {
     pub shown: Range<i64>,
     /// How much of the end of the sound is not meant to be heard.
     pub trim_end: i64,
+    /// What belongs to WebVTT subtitles, besides their text.
+    pub addition: Option<Vec<u8>>,
     pub data: Vec<u8>,
 }
 
@@ -245,9 +303,13 @@ pub fn obstacle(stream: &Stream) -> Option<Trouble> {
         (StreamKind::Video | StreamKind::Audio, Codec::Other | Codec::Ass) => {
             no_tracer("there is no tracer for this codec")
         }
-        (StreamKind::Subtitle, codec) if codec != Codec::Ass => {
-            no_tracer("there is no tracer for these subtitles")
-        }
+        (StreamKind::Subtitle, Codec::Ass) => None,
+        (StreamKind::Subtitle, Codec::Subtitle(format)) if is_text(format) => None,
+        (StreamKind::Subtitle, Codec::Subtitle(_)) => Some(Trouble::new(
+            TroubleKind::Unsupported,
+            "these subtitles are pictures and cannot become text",
+        )),
+        (StreamKind::Subtitle, _) => no_tracer("there is no tracer for these subtitles"),
         _ => None,
     }
 }

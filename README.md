@@ -6,13 +6,19 @@ encoding to AV1. x264 and x265 are used as separate programs.
 
 ## What it does
 
-- Opens MKV and MP4 files with AV1, H.264, HEVC, VP8 and VP9.
+- Opens MKV, MP4, M2TS, TS, VOB, MPG, AVI, WMV, FLV, OGV, MXF and DV files. Next to AV1,
+  H.264, HEVC, VP8 and VP9, it reads MPEG-2, MPEG-4 (DivX and Xvid), VC-1, WMV, ProRes,
+  DNxHD, FFV1, DV, Motion JPEG, Theora and more. Videos in RGB do not work yet.
 - Shows source and filtered picture next to each other, with chapters on the slider.
 - Keeps the parts between cuts, crops, and finds black bars.
 - Filters: tone mapping (placebo), antialiasing, CAS, SMDegrain,
   TemporalDegrain2, and resizing with Lanczos, Spline36 and Bicubic.
 - Keeps the sound and subtitles that are wanted, one by one or by language, and
-  copies them or converts sound to Opus or FLAC.
+  copies them or converts sound to Opus or FLAC: AAC, MP3, AC-3, E-AC-3, DTS, TrueHD,
+  Vorbis, ALAC, WMA, PCM and more.
+- Turns the subtitles of MP4 files into ASS for MKV, and adds subtitles from files: SRT,
+  ASS, WebVTT, PGS (`.sup`), VobSub (`.idx` with `.sub`), TTML and more. These need an MKV
+  file.
 - Zones on the timeline give parts of an AV1 video a better or worse quality.
 - Encodes AV1 with a constant quality, or in two passes for a bitrate or a file size.
 - Keeps the Dolby Vision and HDR10+ metadata of HEVC and AV1 videos, matched to
@@ -22,6 +28,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
 - Templates can remember which languages to keep in new files.
 - Runs jobs one after the other and shows what the encoder says.
 - Updates the tracers from their main branches, see below.
+
+There is no deinterlacing yet. Videos from DVDs, television and DV cameras often need it.
 
 ## Windows
 

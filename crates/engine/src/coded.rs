@@ -5,6 +5,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use av1_tracer::{ChromaLayout, StreamInfo};
+use tracerforge_media::headers::{HevcOrder, PPS, SPS, VPS};
 use tracerforge_media::units::obus;
 use tracerforge_media::{Source, StreamKind};
 
@@ -187,9 +188,6 @@ struct Unit {
     shown: (u32, i64),
 }
 
-const VPS: u8 = 32;
-const SPS: u8 = 33;
-const PPS: u8 = 34;
 const DELIMITER: u8 = 35;
 
 /// NAL units to put around a picture.
@@ -204,7 +202,7 @@ pub struct Extra {
 pub fn hevc(path: &Path, times: Times, extras: Vec<Extra>) -> Result<Coded, String> {
     let mut reader = NalReader::new(File::open(path).map_err(text)?);
     let mut parameters: [Option<Vec<u8>>; 3] = Default::default();
-    let mut order = PictureOrder::default();
+    let mut order = HevcOrder::default();
     let mut units: Vec<Unit> = Vec::new();
     let mut before = Vec::new();
     while let Some((place, nal)) = reader.next().map_err(text)? {
@@ -259,7 +257,7 @@ pub fn hevc(path: &Path, times: Times, extras: Vec<Extra>) -> Result<Coded, Stri
     let config = order
         .config(vps, sps, pps)
         .ok_or("the sequence header is damaged")?;
-    let bits = order.depths.0 + 8;
+    let bits = order.bits();
     // This metadata is only for HDR, which needs 10 bits.
     let extras = if bits < 10 { Vec::new() } else { extras };
     let shown: Vec<_> = units.iter().map(|unit| unit.shown).collect();
@@ -365,208 +363,9 @@ impl NalReader {
     }
 }
 
-/// Reads bits, without the bytes that only prevent start codes.
-struct Bits {
-    data: Vec<u8>,
-    place: usize,
-}
-
-impl Bits {
-    fn new(nal: &[u8]) -> Bits {
-        let mut data = Vec::with_capacity(nal.len());
-        let mut zeros = 0;
-        for &byte in nal {
-            if zeros >= 2 && byte == 3 {
-                zeros = 0;
-                continue;
-            }
-            zeros = if byte == 0 { zeros + 1 } else { 0 };
-            data.push(byte);
-        }
-        Bits { data, place: 0 }
-    }
-
-    fn bits(&mut self, count: u32) -> Option<u32> {
-        let mut value = 0;
-        for _ in 0..count {
-            let byte = self.data.get(self.place / 8)?;
-            value = value << 1 | u32::from(byte >> (7 - self.place % 8) & 1);
-            self.place += 1;
-        }
-        Some(value)
-    }
-
-    fn flag(&mut self) -> Option<bool> {
-        Some(self.bits(1)? != 0)
-    }
-
-    /// An Exp-Golomb code.
-    fn code(&mut self) -> Option<u32> {
-        let mut zeros = 0;
-        while !self.flag()? {
-            zeros += 1;
-            if zeros > 31 {
-                return None;
-            }
-        }
-        Some((1 << zeros) - 1 + self.bits(zeros)?)
-    }
-}
-
-/// Finds out in which order pictures are shown.
-#[derive(Default)]
-struct PictureOrder {
-    /// The bits of the numbers in slice headers.
-    number_bits: u32,
-    has_color_planes: bool,
-    has_output_flag: bool,
-    extra_bits: u32,
-    /// The profile and level, as they are in the sequence header.
-    profile: Vec<u8>,
-    chroma: u32,
-    depths: (u32, u32),
-    sub_layers: u32,
-    is_nested: bool,
-    group: u32,
-    previous: i64,
-}
-
-impl PictureOrder {
-    fn read_sps(&mut self, nal: &[u8]) -> Option<()> {
-        let mut bits = Bits::new(nal);
-        bits.bits(16 + 4)?;
-        self.sub_layers = bits.bits(3)?;
-        self.is_nested = bits.flag()?;
-        self.profile = bits.data.get(3..15)?.to_vec();
-        bits.bits(96)?;
-        let mut present = Vec::new();
-        for _ in 0..self.sub_layers {
-            present.push((bits.flag()?, bits.flag()?));
-        }
-        if self.sub_layers > 0 {
-            bits.bits(2 * (8 - self.sub_layers))?;
-        }
-        for (has_profile, has_level) in present {
-            for (is_there, count) in [(has_profile, 88), (has_level, 8)] {
-                for _ in 0..if is_there { count } else { 0 } {
-                    bits.bits(1)?;
-                }
-            }
-        }
-        bits.code()?;
-        self.chroma = bits.code()?;
-        self.has_color_planes = self.chroma == 3 && bits.flag()?;
-        bits.code()?;
-        bits.code()?;
-        if bits.flag()? {
-            for _ in 0..4 {
-                bits.code()?;
-            }
-        }
-        self.depths = (bits.code()?, bits.code()?);
-        self.number_bits = bits.code()? + 4;
-        (self.number_bits <= 16).then_some(())
-    }
-
-    fn read_pps(&mut self, nal: &[u8]) -> Option<()> {
-        let mut bits = Bits::new(nal);
-        bits.bits(16)?;
-        bits.code()?;
-        bits.code()?;
-        bits.flag()?;
-        self.has_output_flag = bits.flag()?;
-        self.extra_bits = bits.bits(3)?;
-        Some(())
-    }
-
-    /// The group and the place in it of the picture with this first slice.
-    fn place(&mut self, nal: &[u8]) -> Option<(u32, i64)> {
-        let kind = nal[0] >> 1 & 63;
-        let layer = nal.get(1)? & 7;
-        let mut bits = Bits::new(&nal[..nal.len().min(64)]);
-        bits.bits(17)?;
-        if (16..=23).contains(&kind) {
-            bits.flag()?;
-        }
-        bits.code()?;
-        bits.bits(self.extra_bits)?;
-        bits.code()?;
-        if self.has_output_flag {
-            bits.flag()?;
-        }
-        if self.has_color_planes {
-            bits.bits(2)?;
-        }
-        let is_fresh = matches!(kind, 16..=20);
-        let is_instant = matches!(kind, 19 | 20);
-        let low = if is_instant {
-            0
-        } else {
-            i64::from(bits.bits(self.number_bits)?)
-        };
-        if is_fresh {
-            self.group += 1;
-            self.previous = low;
-            return Some((self.group, low));
-        }
-        let size = 1 << self.number_bits;
-        let previous_low = self.previous & (size - 1);
-        let mut high = self.previous - previous_low;
-        if low < previous_low && previous_low - low >= size / 2 {
-            high += size;
-        } else if low > previous_low && low - previous_low > size / 2 {
-            high -= size;
-        }
-        let number = high + low;
-        // Pictures that others never refer to do not count for the next one.
-        let is_reference = kind > 15 || kind % 2 == 1;
-        if layer == 1 && is_reference && !(6..=9).contains(&kind) {
-            self.previous = number;
-        }
-        Some((self.group, number))
-    }
-
-    /// The contents of an `hvcC` box, which MKV files have too.
-    fn config(&self, vps: &[u8], sps: &[u8], pps: &[u8]) -> Option<Vec<u8>> {
-        let mut out = vec![1];
-        out.extend(&self.profile);
-        out.extend([0xf0, 0, 0xfc]);
-        out.push(0xfc | self.chroma as u8);
-        out.push(0xf8 | self.depths.0 as u8);
-        out.push(0xf8 | self.depths.1 as u8);
-        out.extend([0, 0]);
-        // The last two bits: lengths have four bytes.
-        out.push(((self.sub_layers + 1) as u8) << 3 | u8::from(self.is_nested) << 2 | 3);
-        out.push(3);
-        for (kind, nal) in [(VPS, vps), (SPS, sps), (PPS, pps)] {
-            out.push(0x80 | kind);
-            out.extend([0, 1]);
-            out.extend(u16::try_from(nal.len()).ok()?.to_be_bytes());
-            out.extend(nal);
-        }
-        Some(out)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn leaves_out_extra_bytes() {
-        let bits = Bits::new(&[1, 0, 0, 3, 1, 0, 0, 3, 0, 0, 3]);
-        assert_eq!(bits.data, [1, 0, 0, 1, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn reads_codes() {
-        // 1, 010, 011, 00100
-        let mut bits = Bits::new(&[0b1010_0110, 0b0100_0000]);
-        assert_eq!(
-            [(); 4].map(|()| bits.code()),
-            [Some(0), Some(1), Some(2), Some(3)]
-        );
-    }
 
     #[test]
     fn finds_places() {
