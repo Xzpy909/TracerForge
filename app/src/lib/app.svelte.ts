@@ -73,7 +73,8 @@ class App {
     () => this.isBusy,
     () => this.session,
   );
-  #isLoaded = false;
+  /** Before that, nothing is saved. */
+  isLoaded = $state(false);
 
   jobs = $state<JobState[]>([]);
   isRunning = $state(false);
@@ -102,7 +103,7 @@ class App {
     if (saved?.templates) this.templates = saved.templates;
     if (saved?.template !== undefined) this.template = saved.template;
     await this.choosePrograms(saved?.ownPrograms ?? {});
-    this.#isLoaded = true;
+    this.isLoaded = true;
     await this.releases.start();
     void this.updater.start();
     const before = await api.takeSession();
@@ -117,7 +118,6 @@ class App {
   }
 
   async save(settings: unknown) {
-    if (!this.#isLoaded) return;
     try {
       await api.saveSettings(settings);
     } catch (error) {

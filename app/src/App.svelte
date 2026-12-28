@@ -67,7 +67,8 @@
   });
 
   $effect(() => {
-    const { settings } = app;
+    const { settings, isLoaded } = app;
+    if (!isLoaded) return;
     const timer = setTimeout(() => void app.save(settings), 500);
     return () => clearTimeout(timer);
   });
