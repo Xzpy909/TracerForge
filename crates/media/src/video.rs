@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::thread::available_parallelism;
 
+use crate::headers::H264Sequence;
 use crate::{Codec, Color, Stream, Trouble, TroubleKind, guard, obstacle};
 
 /// A decoded picture.
@@ -265,14 +266,15 @@ fn trouble_264(error: r264_tracer::Error) -> Trouble {
 fn color_264(config: &[u8]) -> Option<Color> {
     let length = u16::from_be_bytes([*config.get(6)?, *config.get(7)?]);
     let unit = config.get(8..8 + usize::from(length))?;
-    let unit = r264_tracer::nal::NalUnit::parse(unit).ok()?;
-    let vui = r264_tracer::sps::Sps::parse(&unit.rbsp).ok()?.vui?;
-    let codes = vui.colour_description;
+    // Without it, the range is unknown.
+    let has_usability = H264Sequence::read(unit)?.has_usability;
+    let info = r264_tracer::StreamInfo::from_nal(unit).ok()?;
+    let codes = info.colour_description();
     Some(Color {
         primaries: codes.map_or(2, |codes| codes.colour_primaries),
         transfer: codes.map_or(2, |codes| codes.transfer_characteristics),
         matrix: codes.map_or(2, |codes| codes.matrix_coefficients),
-        full_range: Some(vui.video_full_range_flag),
+        full_range: has_usability.then(|| info.is_full_range()),
     })
 }
 
@@ -734,8 +736,7 @@ impl Adapter for Older {
                 primaries: color.primaries,
                 transfer: color.transfer,
                 matrix: color.matrix,
-                // Without it, the video may only not have said it.
-                full_range: color.full_range.then_some(true),
+                full_range: color.full_range,
             },
             is_chroma_at_edge: (!is_in_middle, false),
             pixel_aspect: frame.pixel_aspect(),
