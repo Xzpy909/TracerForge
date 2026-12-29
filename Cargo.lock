@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "aac-tracer"
-version = "1.0.0"
-source = "git+https://github.com/Xzpy909/aac-tracer?branch=main#3a4599776f22a14a8279905a833a5d3589ee7c61"
+version = "1.0.1"
+source = "git+https://github.com/Xzpy909/aac-tracer?branch=main#51679e71629d22c7ea9b126264b16cb0291d8d7d"
 
 [[package]]
 name = "anyhow"
@@ -16,12 +16,12 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "audio-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#59b6718e6b696f47a15c991c862969aee12951f3"
+source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#52d56987d51e2519ddd5bed10eaa51b075561fa6"
 
 [[package]]
 name = "av1-tracer"
 version = "0.2.0"
-source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#27fda0cba38f69a2758c37759e9a42513a38d0a1"
+source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#30c73033d9e44e4a9a8966e0f76bc0fd4685fb5b"
 
 [[package]]
 name = "bitstream-io"
@@ -146,8 +146,8 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "flac-tracer"
-version = "1.0.0"
-source = "git+https://github.com/Xzpy909/flac-tracer?branch=main#16db1f653b33273416bd542439df6e3a4db738c0"
+version = "1.1.0"
+source = "git+https://github.com/Xzpy909/flac-tracer?branch=main#c38ab101df3d2788ae25ba73a015197387b7bc20"
 
 [[package]]
 name = "foldhash"
@@ -210,7 +210,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "mkv-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/mkv-tracer?branch=main#dc3b572aa33fb054fd92ffa1dc716fe424d0984a"
+source = "git+https://github.com/Xzpy909/mkv-tracer?branch=main#5ca63b387f66a91eaf8d782890957845c4134985"
 
 [[package]]
 name = "mp4-tracer"
@@ -229,7 +229,7 @@ dependencies = [
 [[package]]
 name = "opus-tracer"
 version = "1.0.0"
-source = "git+https://github.com/Xzpy909/opus-tracer?branch=main#2821931e533a7759b1c6081a16c18c3fa158e56b"
+source = "git+https://github.com/Xzpy909/opus-tracer?branch=main#6fba297ed51b7488c3288cdafa7aa7c271e0f878"
 
 [[package]]
 name = "prettyplease"
@@ -261,13 +261,13 @@ dependencies = [
 
 [[package]]
 name = "r264-tracer"
-version = "0.1.0"
-source = "git+https://github.com/Xzpy909/r264-tracer?branch=main#46da1ef1393f42a3eb974b729b540e9dc6ac1ecf"
+version = "1.0.0"
+source = "git+https://github.com/Xzpy909/r264-tracer?branch=main#811b6339b42c6f376afe4ca669f276600b0013aa"
 
 [[package]]
 name = "r265-tracer"
 version = "1.0.0"
-source = "git+https://github.com/Xzpy909/r265-tracer?branch=main#c4e992fd21beb46c1d199245e62f8a3c53de2f22"
+source = "git+https://github.com/Xzpy909/r265-tracer?branch=main#5eb5fd2adcb6b7fc696ea4143e02116021db093d"
 
 [[package]]
 name = "radium"
@@ -329,7 +329,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "subtitle-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/subtitle-tracer?branch=main#6c314b702c8742a3bba498a6af6979e15b52c86d"
+source = "git+https://github.com/Xzpy909/subtitle-tracer?branch=main#975421c5ea7a087b212e55c750daa0a3c2d7be64"
 
 [[package]]
 name = "syn"
@@ -453,17 +453,17 @@ checksum = "d2b9921fc19cf29ed4efba23c4d3525e98f27ae595a3f2a56493aecb1e9ee121"
 [[package]]
 name = "video-container-tracer"
 version = "1.0.0"
-source = "git+https://github.com/Xzpy909/video-container-tracer?branch=main#df0ff618b19a4a75360bef1eede6dcc328df1412"
+source = "git+https://github.com/Xzpy909/video-container-tracer?branch=main#8373df77eb9bef47fe7bc9f1a9a9d47a57a31e99"
 
 [[package]]
 name = "video-tracer"
-version = "0.1.0"
-source = "git+https://github.com/Xzpy909/video-tracer?branch=main#2def7700a10f40a0e67c35ee5650ad5706583998"
+version = "1.0.0"
+source = "git+https://github.com/Xzpy909/video-tracer?branch=main#0715a1bac6138e5c99a4e797c54635672b4b06bb"
 
 [[package]]
 name = "vpx-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/vpx-tracer?branch=main#1c6eaba38dbaedf2656ac7bf3cc5dddc5effc3c8"
+source = "git+https://github.com/Xzpy909/vpx-tracer?branch=main#58254167922c8eb505a2a0d05e70acd0f8394b7d"
 
 [[package]]
 name = "wyz"
