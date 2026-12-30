@@ -278,6 +278,28 @@ pub fn update(places: &Places, wanted: &BTreeMap<String, String>) -> Result<Tool
     build(places)
 }
 
+/// Empties the folder in which av1enc is built, unless it was last used for the same
+/// commit or folder. `cargo install` takes the program of another commit for finished,
+/// and would install the old one again.
+fn start_anew(folder: &Path, source: &str) -> Result<(), String> {
+    let note = folder.join("built-from.txt");
+    if fs::read_to_string(&note).is_ok_and(|last| last == source) {
+        return Ok(());
+    }
+    if folder.exists() {
+        fs::remove_dir_all(folder).map_err(with_path(folder))?;
+    }
+    fs::create_dir_all(folder).map_err(with_path(folder))?;
+    fs::write(&note, source).map_err(with_path(&note))
+}
+
+/// The commit in a line such as `av1enc 0.2.0 "Whiplash" (465b9aa)`, if it is not the
+/// expected one. Old versions don't tell it.
+fn other_commit<'a>(version: &'a str, expected: &str) -> Option<&'a str> {
+    let (_, commit) = version.trim().strip_suffix(')')?.rsplit_once('(')?;
+    (is_commit(commit) && !expected.starts_with(commit)).then_some(commit)
+}
+
 fn build(places: &Places) -> Result<Tools, String> {
     let folder = places.work.join("source");
     #[rustfmt::skip]
@@ -295,12 +317,28 @@ fn build(places: &Places) -> Result<Tools, String> {
         true => vec!["--path", source],
         false => vec!["--git", &address, "--rev", &commit],
     };
+    let target = folder.join("target");
+    let is_local = Path::new(source).is_absolute();
+    start_anew(
+        &target.join("av1enc"),
+        if is_local { source } else { &commit },
+    )?;
     let mut arguments = vec!["install", "--example", "av1enc", "--force"];
     arguments.extend(["--root", "target/av1enc", "--target-dir", "target/av1enc"]);
     arguments.extend(from);
     cargo(&folder, &arguments)?;
+    if !is_local {
+        let av1enc = target.join("av1enc/bin").join(program("av1enc"));
+        let output = quiet(&av1enc).arg("--version").output();
+        let output = output.map_err(with_path(&av1enc))?;
+        let version = String::from_utf8_lossy(&output.stdout);
+        if let Some(other) = other_commit(&version, &commit) {
+            return Err(format!(
+                "Cargo built av1enc from {other} instead of {commit}."
+            ));
+        }
+    }
 
-    let target = folder.join("target");
     let files = [
         target.join("fast").join(program("tracers")),
         target.join("fast").join(source_name()),
@@ -517,6 +555,32 @@ mod tests {
             "error[E0432]: unresolved import\n --> a.rs"
         );
         assert_eq!(complaint("one\ntwo"), "one\ntwo");
+    }
+
+    #[test]
+    fn builds_av1enc_anew_for_another_commit() {
+        let folder =
+            std::env::temp_dir().join(format!("tracerforge av1enc {}", std::process::id()));
+        let old = folder.join("release");
+        // From a TracerForge that did not write down the commit.
+        fs::create_dir_all(&old).unwrap();
+        start_anew(&folder, "465b9aa").unwrap();
+        assert!(!old.exists());
+        fs::create_dir_all(&old).unwrap();
+        start_anew(&folder, "465b9aa").unwrap();
+        assert!(old.exists());
+        start_anew(&folder, "807c8fa").unwrap();
+        assert!(!old.exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn notices_another_commit() {
+        let version = "av1enc 0.2.0 \"Whiplash\" (465b9aa)\n";
+        assert_eq!(other_commit(version, "465b9aad7e77"), None);
+        assert_eq!(other_commit(version, "807c8fa7e21a"), Some("465b9aa"));
+        assert_eq!(other_commit("av1enc 0.1.0\n", "807c8fa7e21a"), None);
+        assert_eq!(other_commit("", "807c8fa7e21a"), None);
     }
 
     #[test]
