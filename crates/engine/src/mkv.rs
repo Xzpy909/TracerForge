@@ -55,8 +55,12 @@ pub struct MkvWriter<W: Write + Seek> {
 struct TrackState {
     is_video: bool,
     is_subtitle: bool,
+    /// Whether each block says how long it lasts, because the track does not.
+    has_durations: bool,
     /// What the times in the file have in addition.
     delay: i64,
+    /// When the last block starts, in milliseconds.
+    last: Option<i64>,
 }
 
 struct Cluster {
@@ -206,7 +210,13 @@ impl<W: Write + Seek> MkvWriter<W> {
         let tracks = tracks.iter().map(|track| TrackState {
             is_video: matches!(track.look, Look::Video(_)),
             is_subtitle: matches!(track.look, Look::Subtitle),
+            has_durations: match &track.look {
+                Look::Video(video) => video.frame_rate.is_none(),
+                Look::Audio(_) => false,
+                Look::Subtitle => true,
+            },
             delay: track.delay,
+            last: None,
         });
         Ok(MkvWriter {
             out,
@@ -223,9 +233,20 @@ impl<W: Write + Seek> MkvWriter<W> {
     /// Writes the next sample. They have to come in the order to decode them
     /// in, and close to those of the other tracks from the same time.
     pub fn write(&mut self, track: usize, sample: &Sample) -> io::Result<()> {
-        let state = &self.tracks[track];
+        let state = &mut self.tracks[track];
         let time = milliseconds(sample.time + state.delay).max(0);
         let (is_video, is_subtitle) = (state.is_video, state.is_subtitle);
+        // Without one, subtitles last until the next ones. Some programs leave
+        // out pictures that do not have one.
+        let duration = (state.has_durations && sample.duration > 0).then(|| {
+            let end = match is_subtitle {
+                true => time + milliseconds(sample.duration),
+                // Up to where the next picture starts, which is rounded too.
+                false => milliseconds(sample.time + state.delay + sample.duration),
+            };
+            (end - time).max(1)
+        });
+        let previous = state.last.replace(time);
         let has_video = self.tracks.iter().any(|track| track.is_video);
         let is_full = self.cluster.as_ref().is_some_and(|cluster| {
             let distance = time - cluster.time;
@@ -259,7 +280,7 @@ impl<W: Write + Seek> MkvWriter<W> {
         put_size(&mut block, track as u64 + 1);
         block.extend(((time - cluster.time) as i16).to_be_bytes());
         // A block in a group is a key picture if it refers to no other.
-        let needs_group = is_subtitle || sample.trim_end > 0;
+        let needs_group = is_subtitle || duration.is_some() || sample.trim_end > 0;
         block.push(if sample.is_key && !needs_group {
             0x80
         } else {
@@ -269,9 +290,11 @@ impl<W: Write + Seek> MkvWriter<W> {
         if needs_group {
             put_master(&mut cluster.data, 0xa0, |out| {
                 put_bytes(out, 0xa1, &block);
-                // Without one, subtitles last until the next ones.
-                if is_subtitle && sample.duration > 0 {
-                    put_number(out, 0x9b, milliseconds(sample.duration).max(1) as u64);
+                if let Some(duration) = duration {
+                    put_number(out, 0x9b, duration as u64);
+                }
+                if let Some(previous) = previous.filter(|_| !sample.is_key) {
+                    put_bytes(out, 0xfb, &(previous - time).to_be_bytes());
                 }
                 if sample.trim_end > 0 {
                     put_bytes(out, 0x75a2, &sample.trim_end.to_be_bytes());
@@ -750,5 +773,54 @@ mod tests {
         file.select_tracks(|track| track.number == 1);
         let frame = file.next_frame().unwrap().unwrap();
         assert_eq!((frame.time(), frame.is_key()), (Some(4_000 * SCALE), true));
+    }
+
+    #[test]
+    fn pictures_of_an_uneven_video_have_durations() {
+        let look = VideoLook {
+            width: 640,
+            height: 360,
+            pixel_aspect: (1, 1),
+            rotation: 0,
+            frame_rate: None,
+            bits: 10,
+            color: Color {
+                primaries: 1,
+                transfer: 1,
+                matrix: 1,
+                full_range: None,
+            },
+            chroma_place: None,
+            mastering: None,
+            dolby_vision: None,
+        };
+        let video = Track::new("V_AV1", Look::Video(look));
+        let out = Cursor::new(Vec::new());
+        let mut writer = MkvWriter::new(out, &[video], &Extras::default()).unwrap();
+        // In microseconds.
+        let times = [0, 24_356, 41_044, 57_733, 74_422];
+        for (number, pair) in times.windows(2).enumerate() {
+            let sample = Sample {
+                time: pair[0] * 1000,
+                duration: (pair[1] - pair[0]) * 1000,
+                is_key: number == 0,
+                data: vec![3; 5],
+                ..Sample::default()
+            };
+            writer.write(0, &sample).unwrap();
+        }
+        let mut file = MkvFile::open(writer.finish().unwrap()).unwrap();
+        let mut found = Vec::new();
+        while let Some(frame) = file.next_frame().unwrap() {
+            let duration = frame.duration().unwrap() / SCALE;
+            found.push((frame.time().unwrap() / SCALE, duration, frame.is_key()));
+        }
+        let expected = [
+            (0, 24, true),
+            (24, 17, false),
+            (41, 17, false),
+            (58, 16, false),
+        ];
+        assert_eq!(found, expected);
     }
 }
