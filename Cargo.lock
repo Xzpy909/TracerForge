@@ -21,7 +21,7 @@ source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#52d56987d51e25
 [[package]]
 name = "av1-tracer"
 version = "0.2.0"
-source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#30c73033d9e44e4a9a8966e0f76bc0fd4685fb5b"
+source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#807c8fa7e21a1d51f6d2d93d0f111732ff0e0fc3"
 
 [[package]]
 name = "bitstream-io"

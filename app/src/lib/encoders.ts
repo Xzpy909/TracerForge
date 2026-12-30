@@ -62,7 +62,7 @@ const AV1: Encoder = {
           initial: 2000,
           onlyIf: ['mode', [1]],
         },
-        { key: 'speed', type: 'number', label: 'Speed', option: '--speed', range: [0, 9, 1], initial: 2 },
+        { key: 'speed', type: 'number', label: 'Speed', option: '--speed', range: [0, 10, 1], initial: 2 },
         { key: 'grain', type: 'number', label: 'Film grain', option: '--grain', range: [0, 100, 1], initial: 0 },
         {
           key: 'depth',
