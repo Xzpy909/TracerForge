@@ -18,6 +18,7 @@ import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/en
 import { type Filter, finalSize, pictureFactor, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
 import { addedFiles, restoreTracks } from '../src/lib/session.ts';
+import { restOf } from '../src/lib/size.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 import { newTracers } from '../src/lib/tracers.ts';
 
@@ -122,6 +123,8 @@ test('counts the languages of tracks', () => {
     canCopy: true,
     canConvert: false,
     fitsMp4: false,
+    bytes: null,
+    packets: null,
   };
   const tracks = ['eng', 'hun', 'eng', null].map((language) => newTrack({ ...info, language }));
   tracks[0].isKept = false;
@@ -164,6 +167,8 @@ test('takes subtitles from other files', () => {
     canCopy: true,
     canConvert: true,
     fitsMp4: true,
+    bytes: null,
+    packets: null,
   };
   const added = { ...inside, file: 'D:\\Whiplash.srt', codec: 'SRT', canCopy: false, fitsMp4: false };
   assert.notEqual(trackKey(inside), trackKey(added));
@@ -258,4 +263,33 @@ test('brings tracks back after an update', () => {
   const back = restoreTracks(file, tracks, saved);
   assert.deepEqual(back.file.tracks, [file.tracks[0], file.tracks[1], file.tracks[3]]);
   assert.deepEqual(back.tracks, [named, tracks[1], tracks[3]]);
+});
+
+test('knows how much there is besides the video', () => {
+  const track = (kind: string, codec: string, bytes: number | null, packets: number) =>
+    ({ index: 1, kind, codec, bytes, packets, canCopy: true, canConvert: true }) as TrackInfo;
+  const file = {
+    tracks: [track('audio', 'AAC 2.0', 4000, 100), track('subtitle', 'ASS', 500, 10)],
+    attachments: [{ name: 'Calypso.ttf', size: 300 }, { name: 'Moonforge.ttf', size: 70 }],
+  } as FileInfo;
+  const length = { kept: 1000, frames: 1000, fps: 25, factor: 1 };
+  const container = newContainer();
+  const tracks = file.tracks.map(newTrack);
+  const rest = (changes = {}, sizes = {}) => restOf(file, tracks, container, sizes, { ...length, ...changes });
+  assert.deepEqual(rest(), { bytes: 8000 + 4800 + 580 + 370, isComplete: true });
+  // Cuts make the tracks shorter, but not the attachments.
+  assert.equal(rest({ kept: 500 }).bytes, 4000 + 2400 + 290 + 370);
+  assert.equal(rest({ factor: 2 }).bytes, 16000 + 4800 + 580 + 370);
+  container.dropped = [0];
+  container.added = ['D:\\Whiplash.ttf'];
+  assert.equal(rest({}, { 'D:\\Whiplash.ttf': 25 }).bytes, 8000 + 4800 + 580 + 95);
+  container.isMp4 = true;
+  assert.equal(rest().bytes, 8000 + 4800 + 580);
+  tracks[1].isKept = false;
+  tracks[0].action = 'Opus';
+  assert.equal(rest().bytes, 8000 + (128 * 125 + 400) * 40);
+  tracks[0].action = 'FLAC';
+  assert.deepEqual(rest(), { bytes: 8000, isComplete: false });
+  file.tracks[0].codec = 'PCM 2.0';
+  assert.deepEqual(rest(), { bytes: 8000 + 2400 + 800, isComplete: true });
 });

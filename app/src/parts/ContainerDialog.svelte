@@ -28,7 +28,9 @@
 
   async function attach() {
     const paths = await open({ multiple: true });
-    if (paths) container.added.push(...paths);
+    if (!paths) return;
+    container.added.push(...paths);
+    await project.measureAdded();
   }
 
   function toggleAttachment(place: number, isKept: boolean) {

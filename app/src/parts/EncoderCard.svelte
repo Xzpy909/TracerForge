@@ -9,6 +9,7 @@
     valueOf,
     withValue,
   } from '../lib/encoders.ts';
+  import { MEGABYTE } from '../lib/format.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
   import { hasSameValues } from '../lib/presets.ts';
   import type { Project } from '../lib/project.svelte.ts';
@@ -46,18 +47,18 @@
 
   const bitrate = $derived(options.find(({ key }) => key === 'bitrate'));
   const seconds = $derived(project.kept / project.fps);
-  /** Megabytes that the video needs, with the sound if its size is known. */
+  /** Megabytes of the finished file. */
   const size = $derived.by(() => {
     if (!bitrate) return 0;
     const video = Number(valueOf(project.encoder, project.values, bitrate));
-    return ((video + (project.soundRate ?? 0)) * seconds) / 8000;
+    return (video * 125 * seconds + project.rest.bytes) / MEGABYTE;
   });
 
   /** Chooses the bitrate that leads to a size. */
   function setSize(input: HTMLInputElement) {
     const typed = input.valueAsNumber;
     if (bitrate && typed > 0) {
-      const rate = Math.round((typed * 8000) / seconds - (project.soundRate ?? 0));
+      const rate = Math.round((typed * MEGABYTE - project.rest.bytes) / 125 / seconds);
       const [low, high] = bitrate.range ?? [1, Infinity];
       const value = Math.min(high, Math.max(low, 1, rate));
       project.values = withValue(project.encoder, project.values, bitrate, value);
@@ -100,7 +101,7 @@
         <span class="label">Size</span>
         <div class="size">
           <span class="muted cut">
-            MB, {project.soundRate === null ? 'only the video' : 'with sound'}
+            MB, {project.rest.isComplete ? 'whole file' : 'without some sound'}
           </span>
           <input
             class="mono"

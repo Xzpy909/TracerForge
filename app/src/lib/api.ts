@@ -46,6 +46,9 @@ export interface TrackInfo {
   canCopy: boolean;
   canConvert: boolean;
   fitsMp4: boolean;
+  /** How much is in it, if that is known. */
+  bytes: number | null;
+  packets: number | null;
 }
 
 export interface Bars {
@@ -174,6 +177,9 @@ export const openSubtitles = (path: string) =>
   invoke<TrackInfo[]>('open_subtitles', { path });
 export const firstFiles = () => invoke<string[]>('first_files');
 export const exists = (path: string) => invoke<boolean>('exists', { path });
+
+/** The size of a file in bytes, or null if it is not there. */
+export const sizeOfFile = (path: string) => invoke<number | null>('size_of_file', { path });
 
 export const previewOpen = (script: string) => invoke<unknown>('preview_open', { script });
 export const previewFrame = (output: number, number: number) =>

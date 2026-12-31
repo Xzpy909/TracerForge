@@ -184,6 +184,11 @@ fn exists(path: PathBuf) -> bool {
 }
 
 #[tauri::command]
+fn size_of_file(path: PathBuf) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|facts| facts.len())
+}
+
+#[tauri::command]
 fn queue_add(app: State<App>, job: Job) -> u64 {
     app.queue.add(job, app.tools())
 }
@@ -619,6 +624,7 @@ fn main() {
             preview_frame,
             examine,
             exists,
+            size_of_file,
             queue_add,
             queue_run,
             queue_remove,

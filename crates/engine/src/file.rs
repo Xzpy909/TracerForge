@@ -61,6 +61,9 @@ pub struct TrackInfo {
     pub can_copy: bool,
     pub can_convert: bool,
     pub fits_mp4: bool,
+    /// How much is in it, if that is known.
+    pub bytes: Option<u64>,
+    pub packets: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,7 +114,14 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
         .ok_or("The file does not describe its video.")?;
     let last = index.len() - 1;
     let duration = index.time(last) + index.duration(last) - index.time(0);
-    let tracks = source.streams().iter().filter_map(track);
+    let tracks = source.streams().iter().filter_map(|stream| {
+        let amount = index.amount(stream.index);
+        Some(TrackInfo {
+            bytes: amount.map(|amount| amount.bytes),
+            packets: amount.map(|amount| amount.packets),
+            ..track(stream)?
+        })
+    });
     let entries = index.entries();
     let chapters = details
         .chapters
@@ -210,5 +220,7 @@ fn track(stream: &Stream) -> Option<TrackInfo> {
         // ASS already is what other text becomes.
         can_convert: obstacle(stream).is_none() && stream.codec != Codec::Ass,
         fits_mp4: id.is_some_and(|id| mp4_codec(id).is_some()),
+        bytes: None,
+        packets: None,
     })
 }

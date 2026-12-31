@@ -12,7 +12,7 @@ use crate::source::Reader;
 use crate::{Picture, Source, SourceError, Stream, Trouble, TroubleKind, VideoDecoder};
 
 /// Changes whenever the files with an index do.
-const MARK: &[u8; 8] = b"TFindex1";
+const MARK: &[u8; 8] = b"TFindex2";
 
 /// A picture in a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,10 +25,26 @@ pub struct Entry {
     pub is_key: bool,
 }
 
+/// How much a stream has in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Amount {
+    pub bytes: u64,
+    pub packets: u64,
+}
+
+impl Amount {
+    fn add(&mut self, bytes: u64) {
+        self.bytes += bytes;
+        self.packets += 1;
+    }
+}
+
 /// All pictures of a video stream, in the order in which they are shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
     entries: Vec<Entry>,
+    /// Those of all streams of the file, by their index.
+    amounts: Vec<Amount>,
 }
 
 impl Index {
@@ -43,7 +59,10 @@ impl Index {
             .collect();
         entries.sort_by_key(|entry| (entry.time, entry.order));
         entries.dedup_by_key(|entry| entry.time);
-        Index { entries }
+        Index {
+            entries,
+            amounts: Vec::new(),
+        }
     }
 
     /// Looks through a whole file. `progress` gets the part that is done, from
@@ -62,15 +81,37 @@ impl Index {
                 sample.time + i64::from(sample.duration) > 0 && (sample.time < end || end == 0)
             });
             let packets = shown.map(|sample| (track.nanoseconds(sample.time), sample.is_key));
-            return Ok(Index::new(packets));
+            let amounts = file.tracks().iter().map(|track| {
+                let mut amount = Amount::default();
+                for sample in track.samples() {
+                    amount.add(sample.size.into());
+                }
+                amount
+            });
+            let amounts = amounts.collect();
+            return Ok(Index {
+                amounts,
+                ..Index::new(packets)
+            });
         }
-        source.select(&[stream]);
+        // The others only have to be measured. The first one says where to start.
+        let count = source.streams().len();
+        let others = (0..count).filter(|&other| other != stream);
+        let all: Vec<usize> = std::iter::once(stream).chain(others).collect();
+        source.select(&all);
         source.seek(0)?;
         let length = source.duration().unwrap_or(0).max(1) as f64;
         let mut packets = Vec::new();
+        let mut amounts = vec![Amount::default(); count];
         loop {
             match source.next_packet() {
                 Ok(Some(packet)) => {
+                    if let Some(amount) = amounts.get_mut(packet.stream) {
+                        amount.add(packet.data.len() as u64);
+                    }
+                    if packet.stream != stream {
+                        continue;
+                    }
                     let Some(time) = packet.time.filter(|_| !packet.shown.is_empty()) else {
                         continue;
                     };
@@ -85,7 +126,10 @@ impl Index {
                 Err(_) => {}
             }
         }
-        Ok(Index::new(packets.into_iter()))
+        Ok(Index {
+            amounts,
+            ..Index::new(packets.into_iter())
+        })
     }
 
     /// The same, but quick if this was done before with the same file.
@@ -117,6 +161,15 @@ impl Index {
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
         let (numbers, _) = data.as_chunks::<8>();
+        let (count, numbers) = numbers.split_first().ok_or(io::ErrorKind::InvalidData)?;
+        let count = usize::try_from(u64::from_le_bytes(*count)).ok();
+        let split = count.and_then(|count| numbers.split_at_checked(count.checked_mul(2)?));
+        let (amounts, numbers) = split.ok_or(io::ErrorKind::InvalidData)?;
+        let amounts = amounts.as_chunks::<2>().0.iter();
+        let amounts = amounts.map(|&[bytes, packets]| Amount {
+            bytes: u64::from_le_bytes(bytes),
+            packets: u64::from_le_bytes(packets),
+        });
         let entries = numbers.as_chunks::<2>().0.iter().map(|&[time, rest]| {
             let time = i64::from_le_bytes(time);
             let rest = u64::from_le_bytes(rest);
@@ -128,6 +181,7 @@ impl Index {
         });
         Ok(Index {
             entries: entries.collect(),
+            amounts: amounts.collect(),
         })
     }
 
@@ -139,6 +193,11 @@ impl Index {
         let unfinished = path.with_extension(process::id().to_string());
         let mut file = BufWriter::new(fs::File::create(&unfinished)?);
         file.write_all(MARK)?;
+        file.write_all(&(self.amounts.len() as u64).to_le_bytes())?;
+        for amount in &self.amounts {
+            file.write_all(&amount.bytes.to_le_bytes())?;
+            file.write_all(&amount.packets.to_le_bytes())?;
+        }
         for entry in &self.entries {
             file.write_all(&entry.time.to_le_bytes())?;
             let rest = (entry.order as u64) << 1 | u64::from(entry.is_key);
@@ -150,6 +209,11 @@ impl Index {
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// How much a stream of the file has in it, also one that is not video.
+    pub fn amount(&self, stream: usize) -> Option<Amount> {
+        self.amounts.get(stream).copied()
     }
 
     pub fn len(&self) -> usize {
@@ -459,7 +523,10 @@ mod tests {
 
     #[test]
     fn keeps_an_index() {
-        let index = Index::new([(0, true), (30, false), (-10, false)].into_iter());
+        let mut index = Index::new([(0, true), (30, false), (-10, false)].into_iter());
+        index.amounts = [(700, 3), (90, 2)]
+            .map(|(bytes, packets)| Amount { bytes, packets })
+            .into();
         let name = format!("tracerforge-test-{}", process::id());
         let path = env::temp_dir().join(name).join("a.index");
         index.save(&path).unwrap();

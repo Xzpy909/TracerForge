@@ -16,10 +16,13 @@ export function duration(seconds: number): string {
   return `${Math.ceil(seconds)}s`;
 }
 
+/** As Windows counts, so that sizes are the same there. */
+export const MEGABYTE = 1024 ** 2;
+
 export function fileSize(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
-  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
-  return `${Math.round(bytes / 1e3)} kB`;
+  if (bytes >= 1024 * MEGABYTE) return `${(bytes / 1024 / MEGABYTE).toFixed(2)} GB`;
+  if (bytes >= MEGABYTE) return `${(bytes / MEGABYTE).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} kB`;
 }
 
 export const frameRate = ([n, d]: [number, number]) => String(+(n / d).toFixed(3));
