@@ -46,7 +46,7 @@ export const toChoices = (filters: Filter[]): FilterChoice[] =>
 
 export class Project {
   readonly id = newId();
-  /** The video file. Subtitles that were added are among its tracks. */
+  /** The video file. Tracks that were added from other files are among its own. */
   file = $state.raw() as FileInfo;
   thumbnail = $state('');
   frame = $state(0);
@@ -98,8 +98,10 @@ export class Project {
     const { crop, cuts, zones, container, hdr } = this;
     const others = $state.snapshot({ crop, cuts, zones, container, hdr, tracks });
     const filters = toChoices(this.filters);
-    const added = addedFiles(file);
-    return { path: file.path, frame, encoder, values, profile, target, filters, added, ...others };
+    const added = addedFiles(file, 'subtitle');
+    const addedSound = addedFiles(file, 'audio');
+    const plain = { path: file.path, frame, encoder, values, profile, target, filters };
+    return { ...plain, added, addedSound, ...others };
   }
 
   /** Goes back to what was set before. The tracks of added files have to be there. */
