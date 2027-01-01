@@ -27,6 +27,8 @@ pub struct Source {
     selected: Vec<usize>,
     duration: Option<i64>,
     title: Option<String>,
+    /// The same open file, which tells how far it was read.
+    place: Option<File>,
 }
 
 pub(crate) enum Reader {
@@ -105,7 +107,13 @@ impl From<video_container_tracer::Error> for SourceError {
 impl Source {
     /// Opens a file. The first bytes tell the format, not the name.
     pub fn open(path: &Path) -> Result<Source, SourceError> {
-        let mut file = File::open(path)?;
+        let file = File::open(path)?;
+        let place = file.try_clone().ok();
+        let source = Source::read(path, file)?;
+        Ok(Source { place, ..source })
+    }
+
+    fn read(path: &Path, mut file: File) -> Result<Source, SourceError> {
         let mut start = Vec::new();
         (&file).take(8).read_to_end(&mut start)?;
         file.seek(SeekFrom::Start(0))?;
@@ -130,6 +138,7 @@ impl Source {
             title: None,
             reader: Reader::Other(Box::new(file)),
             path: path.to_owned(),
+            place: None,
         })
     }
 
@@ -144,6 +153,7 @@ impl Source {
             title: file.info().title.clone(),
             reader: Reader::Mkv(Box::new(file)),
             path: path.to_owned(),
+            place: None,
         }
     }
 
@@ -160,6 +170,7 @@ impl Source {
             title: None,
             reader: Reader::Mp4(Box::new(file)),
             path: path.to_owned(),
+            place: None,
         })
     }
 
@@ -170,6 +181,26 @@ impl Source {
             Reader::Mp4(_) => "mp4-tracer",
             Reader::Other(_) => "video-container-tracer",
         }
+    }
+
+    /// The short name of the kind of file.
+    pub fn container(&self) -> &'static str {
+        match &self.reader {
+            Reader::Mkv(file) if file.is_webm() => "WebM",
+            Reader::Mkv(_) => "MKV",
+            Reader::Mp4(_) => "MP4",
+            Reader::Other(file) => file.container(),
+        }
+    }
+
+    /// Whether the file lists its frames, so that nobody has to look for them.
+    pub fn has_table(&self) -> bool {
+        matches!(self.reader, Reader::Mp4(_))
+    }
+
+    /// How far into the file the reader is, in bytes.
+    pub fn position(&self) -> Option<u64> {
+        self.place.as_ref()?.stream_position().ok()
     }
 
     pub fn streams(&self) -> &[Stream] {

@@ -47,11 +47,15 @@ fn describe_subtitles(path: &Path) -> io::Result<()> {
 
 fn describe(path: &Path) -> io::Result<()> {
     let mut shown = Instant::now();
-    let file = file::describe(path, |done| {
-        if shown.elapsed() > Duration::from_millis(100) {
+    let file = file::describe(path, |news| {
+        // The search for frames has more to tell than anyone can read.
+        if news.read.is_some() {
+            if shown.elapsed() < Duration::from_millis(100) {
+                return;
+            }
             shown = Instant::now();
-            let _ = print(&Reading::Done(done));
         }
+        let _ = print(&Reading::News(news));
     });
     print(&match file {
         Ok(file) => Reading::File(serde_json::to_value(file)?),

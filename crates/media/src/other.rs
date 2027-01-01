@@ -75,6 +75,20 @@ impl OtherFile {
         &self.streams
     }
 
+    /// The short name of the kind of file.
+    pub fn container(&self) -> &'static str {
+        match self.reader.format() {
+            Format::MpegTs => "TS",
+            Format::M2ts => "M2TS",
+            Format::MpegPs => "MPEG",
+            Format::Avi => "AVI",
+            Format::Flv => "FLV",
+            Format::Asf => "WMV",
+            Format::Ogg => "Ogg",
+            _ => "Video",
+        }
+    }
+
     pub fn duration(&self) -> Option<i64> {
         self.reader.duration().filter(|&duration| duration > 0)
     }

@@ -39,6 +39,23 @@ impl Amount {
     }
 }
 
+/// How far the search for all pictures is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Scan {
+    /// The part that is done, from 0 to 1.
+    pub done: f64,
+    /// The bytes of the file that are behind it, if that is known.
+    pub position: Option<u64>,
+    pub pictures: usize,
+    /// When the last picture is shown, in nanoseconds.
+    pub time: i64,
+    /// How many places were left out because they are damaged.
+    pub damaged: usize,
+}
+
+/// How many pictures to find before telling about it.
+const STEP: usize = 64;
+
 /// All pictures of a video stream, in the order in which they are shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
@@ -65,12 +82,12 @@ impl Index {
         }
     }
 
-    /// Looks through a whole file. `progress` gets the part that is done, from
-    /// 0 to 1.
+    /// Looks through a whole file. `progress` hears about it now and then, and at
+    /// the end.
     pub fn scan(
         source: &mut Source,
         stream: usize,
-        mut progress: impl FnMut(f64),
+        mut progress: impl FnMut(Scan),
     ) -> Result<Index, SourceError> {
         if let Reader::Mp4(file) = &source.reader {
             // This format has a table.
@@ -102,6 +119,7 @@ impl Index {
         source.seek(0)?;
         let length = source.duration().unwrap_or(0).max(1) as f64;
         let mut packets = Vec::new();
+        let mut scan = Scan::default();
         let mut amounts = vec![Amount::default(); count];
         loop {
             match source.next_packet() {
@@ -116,16 +134,29 @@ impl Index {
                         continue;
                     };
                     packets.push((time, packet.is_key));
-                    if packets.len() % 256 == 0 {
-                        progress((time as f64 / length).clamp(0.0, 1.0));
+                    if packets.len().is_multiple_of(STEP) {
+                        scan = Scan {
+                            done: (time as f64 / length).clamp(0.0, 1.0),
+                            position: source.position(),
+                            pictures: packets.len(),
+                            time,
+                            ..scan
+                        };
+                        progress(scan);
                     }
                 }
                 Ok(None) => break,
                 Err(error) if error.is_final => return Err(error),
                 // The damaged part is left out.
-                Err(_) => {}
+                Err(_) => scan.damaged += 1,
             }
         }
+        progress(Scan {
+            done: 1.0,
+            position: source.position(),
+            pictures: packets.len(),
+            ..scan
+        });
         Ok(Index {
             amounts,
             ..Index::new(packets.into_iter())
@@ -137,18 +168,22 @@ impl Index {
         path: &Path,
         source: &mut Source,
         stream: usize,
-        progress: impl FnMut(f64),
+        progress: impl FnMut(Scan),
     ) -> Result<Index, SourceError> {
-        let store = store_of(path, stream);
-        if let Some(index) = store.as_deref().and_then(|store| Index::load(store).ok()) {
+        if let Some(index) = Index::known(path, stream) {
             return Ok(index);
         }
         let index = Index::scan(source, stream, progress)?;
-        if let Some(store) = store {
+        if let Some(store) = store_of(path, stream) {
             // It is only slower without.
             let _ = index.save(&store);
         }
         Ok(index)
+    }
+
+    /// What [`Index::open`] found before in the same file.
+    pub fn known(path: &Path, stream: usize) -> Option<Index> {
+        Index::load(&store_of(path, stream)?).ok()
     }
 
     fn load(path: &Path) -> io::Result<Index> {
@@ -267,6 +302,37 @@ impl Index {
             Some((distance, rate)) if distance <= tolerance => rate,
             _ => ((rate * 1000.0).round().max(1.0) as u32, 1000),
         }
+    }
+
+    /// Numbers of pictures all over the video to look at, each with one before
+    /// and after it. They follow a key picture if one is near, because decoding
+    /// starts there.
+    pub fn samples(&self, count: usize) -> Vec<usize> {
+        let Some(last) = self.len().checked_sub(2).filter(|&last| last > 0) else {
+            return Vec::new();
+        };
+        let keys = self.entries.iter().enumerate();
+        let keys: Vec<usize> = keys
+            .filter(|(_, entry)| entry.is_key)
+            .map(|(number, _)| number)
+            .collect();
+        let apart = last / count.max(1);
+        let places = (0..count).map(|place| {
+            let middle = last * (2 * place + 1) / (2 * count);
+            let next = keys.partition_point(|&key| key <= middle);
+            let around = [next.checked_sub(1), Some(next)].into_iter().flatten();
+            let near = around.filter_map(|at| keys.get(at).copied());
+            let key = near.min_by_key(|key| key.abs_diff(middle));
+            let key = key.filter(|key| key.abs_diff(middle) <= apart / 2);
+            // Repeated fields come back every five pictures. Key pictures can be as
+            // regular, so this goes through all five.
+            let number = key.map_or(middle, |key| key + 1 + place % 5);
+            number.clamp(1, last)
+        });
+        let mut places: Vec<usize> = places.collect();
+        places.sort_unstable();
+        places.dedup();
+        places
     }
 
     /// Whether all pictures are shown for the same time.
@@ -512,6 +578,25 @@ mod tests {
         );
         assert!(!uneven.is_constant());
         assert_eq!(uneven.duration(2), 220_000_000);
+    }
+
+    #[test]
+    fn looks_near_key_pictures() {
+        let index = |count: i64, step: i64| Index::new((0..count).map(|n| (n, n % step == 0)));
+        let samples = index(16_000, 120).samples(16);
+        assert_eq!(samples.len(), 16);
+        let offsets: Vec<usize> = samples.iter().map(|number| number % 120).collect();
+        assert_eq!(offsets[..6], [1, 2, 3, 4, 5, 1]);
+        for (place, number) in samples.iter().enumerate() {
+            assert!(number.abs_diff(1000 * place + 500) < 70, "{number}");
+        }
+        // With a single key picture, they still are all over the video.
+        let samples = index(16_000, 16_000).samples(16);
+        assert_eq!(samples.len(), 16);
+        assert!(samples[15] > 15_000);
+        assert_eq!(index(3, 1).samples(16), [1]);
+        assert_eq!(index(2, 1).samples(16), []);
+        assert_eq!(index(0, 1).samples(16), []);
     }
 
     #[test]

@@ -3,6 +3,27 @@
   import Icon from './Icon.svelte';
   import JobCard from './JobCard.svelte';
   import UpdateCard from './UpdateCard.svelte';
+  import type { Opening } from '../lib/opening.svelte.ts';
+  import type { Project } from '../lib/project.svelte.ts';
+
+  /** Those that are not open yet. */
+  const coming = $derived(
+    app.openings.filter(
+      ({ path, isPending, phase }) =>
+        (isPending || phase === 'failed') && !app.projects.some(({ file }) => file.path === path),
+    ),
+  );
+
+  function stateOf({ phase, done }: Opening): string {
+    if (phase === 'waiting') return 'Waiting';
+    if (phase === 'failed') return 'Not opened';
+    return phase === 'frames' ? `Reading ${Math.floor(done * 100)}%` : 'Opening';
+  }
+
+  function checksOf({ file }: Project): string {
+    const opening = app.openings.find(({ path }) => path === file.path);
+    return opening?.phase === 'checks' ? `Checking ${opening.checked}/${opening.places}` : '';
+  }
 </script>
 
 <aside>
@@ -15,11 +36,24 @@
           ></span>
           <span class="text">
             <span class="cut">{project.file.name}</span>
-            <span class="mono muted cut">{project.file.video.codec}</span>
+            <span class="mono muted cut">{checksOf(project) || project.file.video.codec}</span>
           </span>
         </button>
         <button class="quiet close" title="Close" onclick={() => app.close(project)}>
           <Icon name="close" size={12} />
+        </button>
+      </div>
+    {/each}
+    {#each coming as opening (opening.path)}
+      <div class="file">
+        <button title={opening.path} onclick={() => (app.showsOpening = true)}>
+          <span class="text coming">
+            <span class="cut">{opening.name}</span>
+            <span class={['mono muted cut', { failed: opening.phase === 'failed' }]}>{stateOf(opening)}</span>
+            {#if opening.isReading}
+              <span class="bar"><i style:width="{opening.isPast('frames') ? 100 : opening.done * 100}%"></i></span>
+            {/if}
+          </span>
         </button>
       </div>
     {/each}
@@ -115,6 +149,30 @@
 
   .text .mono {
     font-size: 11px;
+  }
+
+  .coming {
+    flex: 1;
+    padding: 1px 4px;
+  }
+
+  .failed {
+    color: var(--warm);
+  }
+
+  .bar {
+    display: block;
+    overflow: hidden;
+    height: 3px;
+    margin: 5px 0 2px;
+    border-radius: 2px;
+    background: #151517;
+  }
+
+  .bar i {
+    display: block;
+    height: 3px;
+    background: #d4d4d8;
   }
 
   .close {

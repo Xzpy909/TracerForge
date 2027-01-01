@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::job::{Control, Job, Phase, Picture, Status};
+use crate::opening;
 use crate::tools::{Tools, quiet};
 
 /// How often both sides look for something new.
@@ -29,8 +30,7 @@ pub const GLANCE: Duration = Duration::from_millis(50);
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reading {
-    /// The part that is done, from 0 to 1.
-    Done(f64),
+    News(opening::News),
     File(Value),
     Error(String),
 }
@@ -102,21 +102,26 @@ pub fn versions(tools: &Tools) -> Result<BTreeMap<String, String>, String> {
     serde_json::from_reader(output).map_err(|_| crash(complaints))
 }
 
-/// Describes a file for the window. `progress` gets the part that is done.
-pub fn describe(tools: &Tools, path: &Path, progress: impl FnMut(f64)) -> Result<Value, String> {
-    ask(tools, "describe", path, progress)
+/// Describes a file for the window. `hear` gets what happens, and tells whether to
+/// go on.
+pub fn describe(
+    tools: &Tools,
+    path: &Path,
+    hear: impl FnMut(opening::News) -> bool,
+) -> Result<Value, String> {
+    ask(tools, "describe", path, hear)
 }
 
 /// Describes the tracks of a file with subtitles.
 pub fn describe_subtitles(tools: &Tools, path: &Path) -> Result<Value, String> {
-    ask(tools, "subtitles", path, |_| {})
+    ask(tools, "subtitles", path, |_| true)
 }
 
 fn ask(
     tools: &Tools,
     what: &str,
     path: &Path,
-    mut progress: impl FnMut(f64),
+    mut hear: impl FnMut(opening::News) -> bool,
 ) -> Result<Value, String> {
     let path = path.to_str().ok_or("The name of the file is not text.")?;
     let mut running = start(tools, &[what, path], Stdio::null())?;
@@ -124,7 +129,12 @@ fn ask(
     let output = running.0.stdout.take().expect("it was asked for");
     for line in BufReader::new(output).lines() {
         match serde_json::from_str(&line.map_err(text)?).map_err(text)? {
-            Reading::Done(done) => progress(done),
+            Reading::News(news) => {
+                if !hear(news) {
+                    // The program ends with `running`.
+                    return Err("Cancelled.".into());
+                }
+            }
             Reading::File(file) => return Ok(file),
             Reading::Error(error) => return Err(error),
         }

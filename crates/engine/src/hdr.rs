@@ -195,6 +195,16 @@ fn without_end(data: &[u8]) -> &[u8] {
     }
 }
 
+impl HdrInfo {
+    /// What was found, for people to read.
+    pub fn names(&self) -> Vec<String> {
+        let dolby_vision = self.dolby_vision.as_ref();
+        let dolby_vision = dolby_vision.map(|info| format!("Dolby Vision {}", info.profile));
+        let hdr10_plus = self.hdr10_plus.then(|| "HDR10+".to_owned());
+        dolby_vision.into_iter().chain(hdr10_plus).collect()
+    }
+}
+
 /// Looks at the start of a video.
 pub fn look(mut source: Source, stream: &Stream, index: &Index) -> HdrInfo {
     const PACKETS: usize = 8;

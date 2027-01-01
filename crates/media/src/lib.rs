@@ -15,7 +15,7 @@ mod video;
 
 pub use audio::{AudioDecoder, Sound};
 pub use details::{Attachment, Chapter, Details, Mastering, Tag};
-pub use index::{Entry, Index, Seeker};
+pub use index::{Entry, Index, Scan, Seeker};
 pub use mix::{Mixer, Resampler, Speaker};
 pub use origin::{Dates, Fact, Movie, Origin, StreamDates, boxes, date_text, mp4_date, read_movie};
 pub use profile::profile;
