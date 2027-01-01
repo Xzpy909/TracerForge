@@ -23,6 +23,14 @@ import { type Lane, Project, newId, toChoices, toFilters } from './project.svelt
 const VIDEOS =
   'mkv mp4 m4v mov webm 3gp m2ts mts ts m2t vob mpg mpeg avi divx wmv asf flv f4v ogv ogm mxf dv'.split(' ');
 const SUBTITLES = 'srt ass ssa vtt sup idx sub ttml dfxp smi stl scc lrc'.split(' ');
+/** Videos can have these tracks too, but only through "Add file". */
+const SOUND =
+  'ac3 eac3 ec3 dts dtshd dtsma thd truehd mlp aac m4a mp3 mp2 flac wav w64 rf64 opus ogg oga mka wma'.split(' ');
+const KINDS = {
+  audio: { name: 'Sound', extensions: SOUND, open: api.openSound },
+  subtitle: { name: 'Subtitles', extensions: SUBTITLES, open: api.openSubtitles },
+};
+type Kind = keyof typeof KINDS;
 
 export type EntryList = 'profiles' | 'filterPresets' | 'templates';
 export type Dialog =
@@ -147,38 +155,39 @@ class App {
     if (paths) await this.openFiles(paths);
   }
 
-  async browseSubtitles(project: Project) {
-    const paths = await open({
-      multiple: true,
-      filters: [
-        { name: 'Subtitles', extensions: SUBTITLES },
-        { name: 'All files', extensions: ['*'] },
-      ],
-    });
-    if (paths) await this.addSubtitles(project, paths);
+  /** Asks for files with sound or subtitles, and adds them. */
+  async browseTracks(project: Project, kind: Kind) {
+    const { name, extensions } = KINDS[kind];
+    const all = { name: 'All files', extensions: ['*'] };
+    const paths = await open({ multiple: true, filters: [{ name, extensions }, all] });
+    if (paths) await this.addTracks(project, kind, paths);
   }
 
-  async addSubtitles(project: Project, paths: string[]) {
+  async addTracks(project: Project, kind: Kind, paths: string[]) {
     if (paths.length) this.message = '';
     for (const path of withoutPairs(paths)) {
       try {
-        project.addTracks(await api.openSubtitles(path));
+        project.addTracks(await KINDS[kind].open(path));
       } catch (error) {
         this.message = `${baseName(path)}: ${error}`;
       }
     }
   }
 
-  /** Opens videos. Subtitles that come along go to the last of them, or to the
-      one that is open. */
+  /** Opens videos. Sound and subtitles that come along go to the last of them, or
+      to the one that is open. */
   async openFiles(paths: string[]) {
-    const isSubtitle = (path: string) =>
-      SUBTITLES.includes(path.split('.').pop()?.toLowerCase() ?? '');
-    await this.#openVideos(paths.filter((path) => !isSubtitle(path)));
-    const subtitles = paths.filter(isSubtitle);
-    if (!subtitles.length) return;
-    if (this.current) await this.addSubtitles(this.current, subtitles);
-    else this.message = 'Open a video first, then add its subtitles.';
+    const kindOf = (path: string): Kind | undefined => {
+      const extension = path.split('.').pop()?.toLowerCase() ?? '';
+      return (['audio', 'subtitle'] as const).find((kind) => KINDS[kind].extensions.includes(extension));
+    };
+    await this.#openVideos(paths.filter((path) => !kindOf(path)));
+    for (const kind of ['audio', 'subtitle'] as const) {
+      const added = paths.filter((path) => kindOf(path) === kind);
+      if (!added.length) continue;
+      if (this.current) await this.addTracks(this.current, kind, added);
+      else this.message = 'Open a video first, then add its sound and subtitles.';
+    }
   }
 
   async #openVideos(paths: string[]) {
@@ -228,7 +237,8 @@ class App {
     for (const saved of projects) {
       const project = await this.#openVideo(saved.path, firstTemplates()[0]);
       if (!project) continue;
-      await this.addSubtitles(project, saved.added);
+      await this.addTracks(project, 'audio', saved.addedSound ?? []);
+      await this.addTracks(project, 'subtitle', saved.added);
       project.restore(saved);
       if (!this.current || saved.path === current) this.select(project);
     }

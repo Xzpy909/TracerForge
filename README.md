@@ -18,6 +18,10 @@ encoding to AV1. x264 and x265 are used as separate programs.
 - Keeps the sound and subtitles that are wanted, one by one or by language, and
   copies them or converts sound to Opus or FLAC: AAC, MP3, AC-3, E-AC-3, DTS, TrueHD,
   Vorbis, ALAC, WMA, PCM and more.
+- Adds sound from other files, such as what another program has encoded: AC-3, E-AC-3, DTS,
+  DTS-HD, TrueHD, AAC, MP3, MP2, FLAC and WAV without a container, and the sound in MKA, M4A,
+  Opus, Ogg and video files. A delay in the name, as in `Whiplash DELAY -21ms.ac3`, is used.
+- Tells Dolby Atmos, DTS-HD MA and DTS:X from the sound itself, not from the names of tracks.
 - Turns the subtitles of MP4 files into ASS for MKV, and adds subtitles from files: SRT,
   ASS, WebVTT, PGS (`.sup`), VobSub (`.idx` with `.sub`), TTML and more. These need an MKV
   file.

@@ -35,9 +35,9 @@ export interface VideoInfo {
 }
 
 export interface TrackInfo {
-  /** Its place in the video file, or in the file with subtitles. */
+  /** Its place in the video file, or in its own file. */
   index: number;
-  /** The file with subtitles that it is from. */
+  /** The file that it is from, if it was added to the video. */
   file: string | null;
   kind: 'audio' | 'subtitle';
   codec: string;
@@ -51,6 +51,10 @@ export interface TrackInfo {
   /** How much is in it, if that is known. */
   bytes: number | null;
   packets: number | null;
+  /** What the file says about its purpose, such as "SDH". */
+  marks: string[];
+  /** How much later to play it, in milliseconds. */
+  delay: number;
 }
 
 export interface Bars {
@@ -86,6 +90,7 @@ export interface Job {
   tracks: {
     index: number;
     file: string | null;
+    isSound: boolean;
     action: 'copy' | 'opus' | 'flac' | 'ass';
     kbps: number;
     name: string | null;
@@ -177,6 +182,8 @@ async function picture(command: string, args: Record<string, unknown>): Promise<
 export const openFile = (path: string) => invoke<FileInfo>('open_file', { path });
 export const openSubtitles = (path: string) =>
   invoke<TrackInfo[]>('open_subtitles', { path });
+/** Describes the sound in a file. */
+export const openSound = (path: string) => invoke<TrackInfo[]>('open_sound', { path });
 export const firstFiles = () => invoke<string[]>('first_files');
 export const exists = (path: string) => invoke<boolean>('exists', { path });
 

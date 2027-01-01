@@ -236,6 +236,12 @@ impl<W: Write + Seek> MkvWriter<W> {
         let state = &mut self.tracks[track];
         let time = milliseconds(sample.time + state.delay).max(0);
         let (is_video, is_subtitle) = (state.is_video, state.is_subtitle);
+        // MP4 files have sound before the start that is not meant to be heard. At the
+        // start of an MKV file it would make everything after it late.
+        let end = sample.time + state.delay + sample.duration;
+        if !is_video && !is_subtitle && sample.time + state.delay < 0 && end <= 0 {
+            return Ok(());
+        }
         // Without one, subtitles last until the next ones. Some programs leave
         // out pictures that do not have one.
         let duration = (state.has_durations && sample.duration > 0).then(|| {
@@ -401,6 +407,11 @@ fn put_track(out: &mut Vec<u8>, index: usize, track: &Track) {
     put_number(out, 0x9c, 0);
     put_number(out, 0x88, track.is_default.into());
     put_number(out, 0x55aa, track.is_forced.into());
+    for (id, is_set) in [(0x55ab, track.is_for_deaf), (0x55af, track.is_commentary)] {
+        if is_set {
+            put_number(out, id, 1);
+        }
+    }
     if let Some(name) = track.name.as_ref().filter(|name| !name.is_empty()) {
         put_text(out, 0x536e, name);
     }
@@ -667,6 +678,7 @@ mod tests {
         let text = Track {
             language: Some("pt-BR".into()),
             is_forced: true,
+            is_for_deaf: true,
             ..Track::new("S_TEXT/UTF8", Look::Subtitle)
         };
         let extras = Extras {
@@ -747,6 +759,7 @@ mod tests {
             ("jpn", "pt-BR")
         );
         assert!(tracks[2].is_forced && !tracks[1].is_forced);
+        assert!(tracks[2].is_for_hearing_impaired && !tracks[2].is_commentary);
         assert_eq!(file.editions()[0].chapters[1].names[0].text, "The anvil");
         assert_eq!(file.tags()[0].entries[0].text.as_deref(), Some("Fantasy"));
         let entry = |index: usize| {

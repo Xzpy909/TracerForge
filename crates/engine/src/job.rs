@@ -12,8 +12,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tracerforge_media::{Chapter, Index, Origin, Source, StreamDates, Tag, obstacle};
-use tracerforge_shared::job::{Action, Chapters, Control, Encoder, HdrJob, Job, Phase, Picture};
+use tracerforge_media::{
+    Chapter, Index, Origin, Source, Stream, StreamDates, StreamKind, Tag, obstacle,
+};
+use tracerforge_shared::job::{
+    Action, Chapters, Control, Encoder, HdrJob, Job, Phase, Picture, TrackJob,
+};
 use tracerforge_shared::tools::{Tools, media_type, quiet, read};
 
 use crate::coded;
@@ -130,37 +134,49 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     if job.keep.iter().any(|&(_, last)| last >= index.len()) {
         return Err("A part to keep ends after the video.".into());
     }
+    // Where each track is. Files with subtitles have no streams.
+    let mut origins: Vec<Option<(&Path, Stream)>> = Vec::new();
     for track in &job.tracks {
-        if track.file.is_some() || track.action == Action::Ass {
-            if job.container.is_mp4 {
-                return Err("Subtitles need an MKV file.".into());
-            }
-            if track.file.is_some() {
+        let is_text_file = track.file.is_some() && !track.is_sound;
+        if (is_text_file || track.action == Action::Ass) && job.container.is_mp4 {
+            return Err("Subtitles need an MKV file.".into());
+        }
+        let (path, stream) = match &track.file {
+            Some(_) if is_text_file => {
+                origins.push(None);
                 continue;
             }
-        }
-        let stream = source
-            .streams()
-            .get(track.index)
-            .ok_or("A track is missing.")?;
+            Some(file) => {
+                let opened = Source::open(file);
+                let opened = opened.map_err(|error| format!("{}: {error}", file.display()))?;
+                (&**file, opened.streams().get(track.index).cloned())
+            }
+            None => (&*job.source, source.streams().get(track.index).cloned()),
+        };
+        // The file may be another one by now.
+        let stream = stream.filter(|stream| !track.is_sound || stream.kind == StreamKind::Audio);
+        let stream = stream.ok_or_else(|| format!("{}: the track is missing.", label(track)))?;
         let trouble = match track.action {
-            Action::Copy => stream.blocked.clone().map(|blocked| blocked.to_string()),
-            _ => obstacle(stream).map(|trouble| trouble.what.to_string()),
+            Action::Copy => stream.blocked.clone(),
+            _ => obstacle(&stream).map(|trouble| trouble.what.to_string()),
         };
         if let Some(trouble) = trouble {
             return Err(format!(
-                "Track {} ({}): {trouble}",
-                track.index, stream.codec_name
+                "{} ({}): {trouble}",
+                label(track),
+                stream.codec_name
             ));
         }
         let fits = |id: &String| mux::mp4_codec(id).is_some();
         let is_copied = track.action == Action::Copy;
         if job.container.is_mp4 && is_copied && !stream.codec_id.as_ref().is_some_and(fits) {
             return Err(format!(
-                "Track {} ({}) does not fit into MP4.",
-                track.index, stream.codec_name
+                "{} ({}) does not fit into MP4.",
+                label(track),
+                stream.codec_name
             ));
         }
+        origins.push(Some((path, stream)));
     }
     let keep: Vec<RangeInclusive<usize>> = job.keep.iter().map(|&(a, b)| a..=b).collect();
     let parts = Parts::new(&keep, &index);
@@ -201,56 +217,45 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         is_stopped.store(true, Ordering::Relaxed);
     };
     let (encoded, sounds) = thread::scope(|scope| {
-        let converted = job.tracks.iter().enumerate().map(|(number, track)| {
+        let tracks = job.tracks.iter().zip(&origins).enumerate();
+        let converted = tracks.map(|(number, (track, origin))| {
             let store = workshop.path(&format!("track {number}.packets"));
             let (parts, is_stopped, fail) = (&parts, &is_stopped, &fail);
-            if track.file.is_some() || track.action == Action::Ass {
-                let stream = source.streams().get(track.index);
-                return Some(scope.spawn(move || {
-                    let is_cancelled = || is_stopped.load(Ordering::Relaxed);
-                    let read = match (&track.file, stream) {
-                        (Some(file), _) => subtitles::from_file(file, track.index, picture),
-                        (None, Some(stream)) => {
-                            subtitles::convert(&job.source, stream, picture, is_cancelled)
-                        }
-                        (None, None) => Err("it is missing".into()),
-                    };
-                    let stored = read.and_then(|(described, samples)| {
-                        let mut store = Store::create(&store).map_err(text)?;
-                        let delay = track.delay * 1_000_000;
-                        for sample in subtitles::place(&samples, parts, delay) {
-                            store.write(&sample).map_err(text)?;
-                        }
-                        Ok((described, store))
-                    });
-                    let what = || match &track.file {
-                        Some(file) => file.display().to_string(),
-                        None => format!("Track {}", track.index),
-                    };
-                    stored
-                        .map_err(|error| fail(format!("{}: {error}", what())))
-                        .ok()
-                }));
-            }
-            let stream = &source.streams()[track.index];
-            let target = match track.action {
-                Action::Copy | Action::Ass => return None,
-                Action::Opus => Target::Opus(if track.kbps == 0 { 128 } else { track.kbps }),
-                Action::Flac => Target::Flac,
+            let delay = track.delay * 1_000_000;
+            let target = match (track.action, origin) {
+                (Action::Opus, Some(_)) => {
+                    Target::Opus(if track.kbps == 0 { 128 } else { track.kbps })
+                }
+                (Action::Flac, Some(_)) => Target::Flac,
+                (Action::Copy, Some(_)) => return None,
+                (Action::Ass, _) | (_, None) => {
+                    return Some(scope.spawn(move || {
+                        let is_cancelled = || is_stopped.load(Ordering::Relaxed);
+                        let read = match (&track.file, origin) {
+                            (Some(file), _) => subtitles::from_file(file, track.index, picture),
+                            (None, Some((path, stream))) => {
+                                subtitles::convert(path, stream, picture, is_cancelled)
+                            }
+                            (None, None) => Err("it is missing".into()),
+                        };
+                        let stored = read.and_then(|(described, samples)| {
+                            let mut store = Store::create(&store).map_err(text)?;
+                            for sample in subtitles::place(&samples, parts, delay) {
+                                store.write(&sample).map_err(text)?;
+                            }
+                            Ok((described, store))
+                        });
+                        stored
+                            .map_err(|error| fail(format!("{}: {error}", label(track))))
+                            .ok()
+                    }));
+                }
             };
+            let (path, stream) = origin.as_ref()?;
             Some(scope.spawn(move || {
-                let delay = track.delay * 1_000_000;
-                sound::convert(
-                    &job.source,
-                    stream,
-                    target,
-                    parts,
-                    delay,
-                    &store,
-                    is_stopped,
-                )
-                .map_err(|error| fail(format!("Track {}: {error}", track.index)))
-                .ok()
+                sound::convert(path, stream, target, parts, delay, &store, is_stopped)
+                    .map_err(|error| fail(format!("{}: {error}", label(track))))
+                    .ok()
             }))
         });
         let converted: Vec<_> = converted.collect();
@@ -350,9 +355,8 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         control.say("Tracks");
     }
     let mut tracks: Vec<(Track, Samples)> = vec![(video, coded.samples)];
-    for (track, converted) in job.tracks.iter().zip(sounds) {
-        let stream = source.streams().get(track.index);
-        let stream = stream.filter(|_| track.file.is_none());
+    for ((track, origin), converted) in job.tracks.iter().zip(&origins).zip(sounds) {
+        let stream = origin.as_ref().map(|(_, stream)| stream);
         let how = match track.action {
             Action::Copy => "copied".to_owned(),
             Action::Ass => "ASS".to_owned(),
@@ -360,26 +364,25 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             Action::Flac => "FLAC".to_owned(),
         };
         let language = track.language.as_deref().unwrap_or("und");
-        control.say(match (stream, &track.file) {
-            (Some(stream), _) => {
-                let name = &stream.codec_name;
-                format!("  {}  {language}  {name}, {how}", track.index)
-            }
-            (None, file) => {
-                let name = file.as_ref().and_then(|file| file.file_name());
-                let name = name.unwrap_or_default().to_string_lossy();
-                format!("  +  {language}  {name}")
+        let codec = stream.map_or("", |stream| &stream.codec_name);
+        control.say(match &track.file {
+            None => format!("  {}  {language}  {codec}, {how}", track.index),
+            Some(file) => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                match codec {
+                    "" => format!("  +  {language}  {name}"),
+                    _ => format!("  +  {language}  {name}: {codec}, {how}"),
+                }
             }
         });
         let (described, samples) = match converted {
             Some((described, store)) => (described, store.read().map_err(text)?),
             None => {
-                let stream = stream.ok_or("A track is missing.")?;
-                let described = sound::copied(stream)?;
+                let (path, stream) = origin.as_ref().ok_or("A track is missing.")?;
                 let delay = track.delay * 1_000_000;
                 (
-                    described,
-                    sound::copy(&job.source, stream, parts.clone(), delay)?,
+                    sound::copied(stream)?,
+                    sound::copy(path, stream, parts.clone(), delay)?,
                 )
             }
         };
@@ -388,9 +391,11 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             language: track.language.clone(),
             is_default: track.is_default,
             is_forced: track.is_forced,
-            dates: match stream {
-                Some(stream) => dates(stream.index),
-                None => StreamDates::default(),
+            is_for_deaf: stream.is_some_and(|stream| stream.is_for_deaf),
+            is_commentary: stream.is_some_and(|stream| stream.is_commentary),
+            dates: match track.file {
+                None => dates(track.index),
+                Some(_) => StreamDates::default(),
             },
             ..described
         };
@@ -475,6 +480,14 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     control.say("");
     control.say(format!("Wrote {}", job.target.display()));
     Ok(())
+}
+
+/// What to call a track in messages.
+fn label(track: &TrackJob) -> String {
+    match &track.file {
+        Some(file) => file.display().to_string(),
+        None => format!("Track {}", track.index),
+    }
 }
 
 /// The files with HDR metadata for av1enc.

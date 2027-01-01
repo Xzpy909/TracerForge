@@ -13,6 +13,7 @@ import {
   newContainer,
   newTrack,
   trackKey,
+  trackNotes,
   withoutPairs,
 } from '../src/lib/container.ts';
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
@@ -126,6 +127,8 @@ test('counts the languages of tracks', () => {
     fitsMp4: false,
     bytes: null,
     packets: null,
+    marks: [],
+    delay: 0,
   };
   const tracks = ['eng', 'hun', 'eng', null].map((language) => newTrack({ ...info, language }));
   tracks[0].isKept = false;
@@ -141,7 +144,7 @@ test('counts the languages of tracks', () => {
     language,
     kind: i < 2 ? ('audio' as const) : ('subtitle' as const),
   }));
-  const file = { tracks: infos } as FileInfo;
+  const file = { tracks: infos } as unknown as FileInfo;
   const keep = (languages: Parameters<typeof keepLanguages>[2]) => {
     const tracks = infos.map(newTrack);
     keepLanguages(file, tracks, languages);
@@ -170,6 +173,8 @@ test('takes subtitles from other files', () => {
     fitsMp4: true,
     bytes: null,
     packets: null,
+    marks: [],
+    delay: 0,
   };
   const added = { ...inside, file: 'D:\\Whiplash.srt', codec: 'SRT', canCopy: false, fitsMp4: false };
   assert.notEqual(trackKey(inside), trackKey(added));
@@ -188,6 +193,33 @@ test('takes subtitles from other files', () => {
     [[0, null, 'copy'], [0, 'D:\\Whiplash.srt', 'ass']],
   );
   assert.deepEqual(withoutPairs(['a.IDX', 'a.sub', 'b.sub']), ['a.IDX', 'b.sub']);
+});
+
+test('tells tracks apart without trusting names', () => {
+  const track = (kind: string, codec: string, name: string | null, more = {}) =>
+    ({ kind, codec, name, language: 'eng', file: null, bytes: null, marks: [], ...more }) as unknown as TrackInfo;
+  const tracks = [
+    track('audio', 'TrueHD 7.1', 'Calypso Atmos', { bytes: 30_000_000 }),
+    track('audio', 'AC-3 5.1', null, { file: 'D:\\Whiplash.ac3', bytes: 1000, delay: -21 }),
+    track('subtitle', 'SRT', 'Calypso'),
+    track('subtitle', 'SRT', 'Calypso SDH'),
+    track('subtitle', 'SRT', 'Calypso', { marks: ['SDH'] }),
+    track('subtitle', 'PGS', 'Calypso', { isForced: true }),
+  ];
+  const file = { tracks, attachments: [], video: { duration: 60 } } as unknown as FileInfo;
+  assert.deepEqual(
+    tracks.map((_, place) => trackNotes(file, place)),
+    [
+      ['TrueHD 7.1', '4000 kb/s'],
+      ['AC-3 5.1', 'Whiplash.ac3'],
+      ['SRT', 'Calypso'],
+      ['SRT', 'Calypso SDH'],
+      ['SRT', 'SDH'],
+      ['PGS', 'Forced'],
+    ],
+  );
+  const added = containerJob(file, newContainer(), [{ ...newTrack(tracks[1]), isKept: true }].flatMap((t) => [t, t]));
+  assert.deepEqual(added.tracks.map(({ isSound, delay }) => [isSound, delay]), [[true, -21], [true, -21]]);
 });
 
 test('keeps metadata only if asked to', () => {
@@ -253,7 +285,8 @@ test('brings tracks back after an update', () => {
     ({ index, file, kind: 'subtitle', codec: 'SRT', language: 'eng', canConvert: true }) as TrackInfo;
   const added = 'D:\\Moonforge.srt';
   const file = { tracks: [info(1), info(0, added), info(1, added), info(2)] } as FileInfo;
-  assert.deepEqual(addedFiles(file), [added]);
+  assert.deepEqual(addedFiles(file, 'subtitle'), [added]);
+  assert.deepEqual(addedFiles(file, 'audio'), []);
   const tracks = file.tracks.map(newTrack);
   const named = { ...tracks[0], name: 'Calypso', isKept: false };
   // The second one of the added file had been removed, and the last one is new in the video.

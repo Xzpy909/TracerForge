@@ -143,8 +143,8 @@
       {:else}
         {#each tracks as { info, track } (trackKey(info))}
           <h2>
-            {track.name || (info.kind === 'audio' ? 'Audio' : 'Subtitle')}
-            <span class="mono muted">{track.action === 'Copy' ? info.codec : track.action}</span>
+            {info.codec}{track.action === 'Copy' ? '' : ` to ${track.action}`}
+            <span class="muted">{info.file ? baseName(info.file) : ''}</span>
           </h2>
           {@render trackRows(track)}
         {:else}

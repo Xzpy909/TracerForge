@@ -1,8 +1,7 @@
 <script lang="ts">
   /* Which sound and subtitles to keep. Made for files with dozens of them. */
   import { app } from '../lib/app.svelte.ts';
-  import { type Track, actions, countLanguages, languages, trackKey } from '../lib/container.ts';
-  import { baseName } from '../lib/format.ts';
+  import { type Track, actions, countLanguages, languages, trackKey, trackNotes } from '../lib/container.ts';
   import type { MenuItem } from '../lib/menu.ts';
   import type { Project } from '../lib/project.svelte.ts';
   import Icon from './Icon.svelte';
@@ -18,17 +17,15 @@
       info,
       track: project.tracks[place],
       isUsable: actions(info).length > 0,
+      notes: trackNotes(project.file, place),
     })),
   );
   const groups = $derived(
-    (['audio', 'subtitle'] as const)
-      .map((kind) => ({
-        kind,
-        name: kind === 'audio' ? 'Audio' : 'Subtitles',
-        rows: rows.filter(({ info }) => info.kind === kind),
-      }))
-      // Subtitles can be added.
-      .filter(({ kind, rows }) => kind === 'subtitle' || rows.length),
+    (['audio', 'subtitle'] as const).map((kind) => ({
+      kind,
+      name: kind === 'audio' ? 'Audio' : 'Subtitles',
+      rows: rows.filter(({ info }) => info.kind === kind),
+    })),
   );
   const hasMany = $derived(groups.some(({ rows }) => rows.length > MANY));
   let isTall = $state(false);
@@ -108,9 +105,7 @@
             Languages
           </button>
         {/if}
-        {#if kind === 'subtitle'}
-          <button class="link" onclick={() => app.browseSubtitles(project)}>Add file</button>
-        {/if}
+        <button class="link" onclick={() => app.browseTracks(project, kind)}>Add file</button>
         {#if hasMany && place === groups.length - 1}
           <button
             class="quiet icon"
@@ -121,11 +116,12 @@
           </button>
         {/if}
       </header>
-      <div class="list">
+      <!-- As wide as the longest code, so that the formats stand in a line. -->
+      <div class="list" style:--code="{Math.max(3, ...rows.map(({ track }) => track.language.length))}ch">
         {#each rows as row (trackKey(row.info))}
-          {const { info, track, isUsable } = $derived(row)}
+          {const { info, track, isUsable, notes } = $derived(row)}
           <div class={['track', { off: !track.isKept }]}>
-            <label title={[track.name, info.codec, info.file].filter(Boolean).join(' · ')}>
+            <label title={[track.name, ...notes.slice(0, 1), info.file].filter(Boolean).join(' · ')}>
               <input
                 type="checkbox"
                 disabled={!isUsable}
@@ -133,7 +129,10 @@
                 onclick={(event) => click(event, rows, row)}
               />
               <span class="mono language">{track.language}</span>
-              <span class="cut">{track.name || (info.file ? baseName(info.file) : '')} <span class="mono muted">{info.codec}</span></span>
+              <span class="cut">
+                {notes[0]}
+                {#each notes.slice(1) as note, place (place)}<span class="muted note">{note}</span>{/each}
+              </span>
             </label>
             {#if track.isKept && actions(info).length > 1}
               <select class="action" aria-label="What to do with this track" bind:value={track.action}>
@@ -236,9 +235,10 @@
   }
 
   .language {
-    width: 26px;
+    width: var(--code);
     flex: none;
     color: var(--soft);
+    white-space: nowrap;
   }
 
   .off .language,
@@ -246,8 +246,8 @@
     opacity: 0.5;
   }
 
-  .cut .mono {
-    margin-left: 6px;
+  .note {
+    margin-left: 8px;
   }
 
   .action {

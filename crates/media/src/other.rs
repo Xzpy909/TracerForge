@@ -358,7 +358,7 @@ fn color_of_hevc(config: &[u8], picture: &[u8]) -> Option<Color> {
 }
 
 /// The settings in the header of a packet, as MKV and MP4 files have them.
-fn config_of_aac(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn config_of_aac(data: &[u8]) -> Option<Vec<u8>> {
     let packet = AdtsReader::new(data).next()?.ok()?;
     const RATES: [u32; 13] = [
         96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
@@ -537,6 +537,7 @@ fn stream(index: usize, track: &Track, facts: Facts) -> (Stream, Shape) {
         pixel_bits: windows.and_then(|windows| windows.pixel_bits),
         language: track.language().and_then(known_language),
         title: track.name().map(str::to_owned),
+        is_for_deaf: track.is_for_hearing_impaired(),
         codec_id: codec_id.filter(|_| is_described).map(str::to_owned),
         delay,
         pre_roll: if codec == Codec::Opus { 80_000_000 } else { 0 },
