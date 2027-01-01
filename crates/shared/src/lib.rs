@@ -3,6 +3,7 @@
 
 pub mod bars;
 pub mod job;
+pub mod opening;
 pub mod preview;
 pub mod program;
 pub mod tools;

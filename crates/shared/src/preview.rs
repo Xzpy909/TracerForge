@@ -108,9 +108,17 @@ impl Preview {
         Ok(outputs.into_iter().collect())
     }
 
-    /// Compares the rows of some frames.
-    pub fn fields(&mut self, output: u32) -> Result<Fields, Failure> {
-        let (mut answer, _) = self.ask(json!({ "do": "fields", "output": output }))?;
+    /// Compares the rows of a frame with those around it. [`Preview::fields`] knows
+    /// what the result means.
+    pub fn look(&mut self, output: u32, number: usize) -> Result<Value, Failure> {
+        let request = json!({ "do": "look", "output": output, "number": number });
+        let (mut answer, _) = self.ask(request)?;
+        Ok(answer["look"].take())
+    }
+
+    /// Decides from looks at several frames.
+    pub fn fields(&mut self, looks: &[Value]) -> Result<Fields, Failure> {
+        let (mut answer, _) = self.ask(json!({ "do": "fields", "looks": looks }))?;
         serde_json::from_value(answer["fields"].take()).map_err(broken)
     }
 

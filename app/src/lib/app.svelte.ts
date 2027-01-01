@@ -1,7 +1,7 @@
 /* The state of the window. */
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from './api.ts';
-import type { JobState, Programs } from './api.ts';
+import type { JobState, OpeningNews, Programs } from './api.ts';
 import { type Languages, keptLanguages, withoutPairs } from './container.ts';
 import { baseName } from './format.ts';
 import type { MenuItem } from './menu.ts';
@@ -14,6 +14,7 @@ import {
   firstProfiles,
   firstTemplates,
 } from './presets.ts';
+import { Opening } from './opening.svelte.ts';
 import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { AppUpdater } from './updates.svelte.ts';
@@ -31,6 +32,9 @@ const KINDS = {
   subtitle: { name: 'Subtitles', extensions: SUBTITLES, open: api.openSubtitles },
 };
 type Kind = keyof typeof KINDS;
+
+/** How long opening may take without a window about it, in milliseconds. */
+const OPENING_DELAY = 500;
 
 export type EntryList = 'profiles' | 'filterPresets' | 'templates';
 export type Dialog =
@@ -54,8 +58,17 @@ class App {
   current = $state.raw<Project | null>(null);
   dialog = $state.raw<Dialog | null>(null);
   menu = $state.raw<{ items: () => MenuItem[]; x: number; y: number } | null>(null);
-  /** A file that is being read, and how much of it is done. */
-  opening = $state<{ name: string; done: number } | null>(null);
+  /** The files that are being opened, until all of them are. */
+  openings = $state.raw<Opening[]>([]);
+  /** Whether the user wants to see how that goes. */
+  showsOpening = $state(false);
+  /** The one that is being read, or else the last one. */
+  opening = $derived(
+    this.openings.find(({ isReading }) => isReading) ??
+      this.openings.find(({ phase }) => phase === 'failed') ??
+      this.openings.at(-1) ??
+      null,
+  );
   message = $state('');
 
   view = $state<'source' | 'filtered' | 'split'>('filtered');
@@ -192,31 +205,63 @@ class App {
 
   async #openVideos(paths: string[]) {
     const template = this.templates.find(({ id }) => id === this.template) ?? this.templates[0];
-    for (const path of paths) {
+    const openings = paths.map((path) => new Opening(path));
+    this.openings = [...this.openings.filter(({ phase }) => phase !== 'done' && phase !== 'failed'), ...openings];
+    // Most small files are open before anyone could read what happens.
+    const timer = setTimeout(() => (this.showsOpening = true), OPENING_DELAY);
+    for (const opening of openings) {
+      const { path } = opening;
+      if (!this.openings.includes(opening)) continue;
       const known = this.projects.find((project) => project.file.path === path);
       if (known) {
         this.select(known);
+        opening.phase = 'done';
         continue;
       }
-      const project = await this.#openVideo(path, template ?? firstTemplates()[0]);
+      const project = await this.#openVideo(opening, template ?? firstTemplates()[0]);
       if (!project) continue;
       this.select(project);
-      this.message = '';
+      opening.phase = 'picture';
+      // The window about it may be gone before anyone reads this.
+      this.message = opening.damage && `${opening.name}: ${opening.damage}`;
     }
+    clearTimeout(timer);
   }
 
-  async #openVideo(path: string, template: Template): Promise<Project | null> {
-    this.opening = { name: baseName(path), done: 0 };
+  async #openVideo(opening: Opening, template: Template): Promise<Project | null> {
+    const { path } = opening;
+    opening.phase = 'contents';
     let project: Project | null = null;
     try {
-      project = new Project(await api.openFile(path), template);
+      const file = await api.openFile(path);
+      // The user may have changed their mind at the last moment.
+      if (!this.openings.includes(opening)) return null;
+      project = new Project(file, template);
       this.projects.push(project);
-      void this.#examine(project);
+      void this.#examine(project, opening);
     } catch (error) {
-      this.message = `${baseName(path)}: ${error}`;
+      if (!this.openings.includes(opening)) return null;
+      opening.fail(String(error));
+      this.showsOpening = true;
     }
-    this.opening = null;
     return project;
+  }
+
+  /** What the Rust side tells while it reads. */
+  hearOpening({ path, ...news }: OpeningNews & { path: string }) {
+    this.openings.find((opening) => opening.path === path)?.hear(news);
+  }
+
+  stopOpening(opening: Opening) {
+    this.openings = this.openings.filter((other) => other !== opening);
+    if (opening.phase !== 'waiting') void api.stopOpening(opening.path);
+    if (!this.openings.length) this.showsOpening = false;
+  }
+
+  hideOpening() {
+    this.showsOpening = false;
+    // What failed has been read now.
+    this.openings = this.openings.filter(({ phase }) => phase !== 'failed');
   }
 
   /** What an update brings back. */
@@ -235,8 +280,11 @@ class App {
     }
     await this.refresh();
     for (const saved of projects) {
-      const project = await this.#openVideo(saved.path, firstTemplates()[0]);
+      const opening = new Opening(saved.path);
+      this.openings = [...this.openings, opening];
+      const project = await this.#openVideo(opening, firstTemplates()[0]);
       if (!project) continue;
+      opening.phase = 'checks';
       await this.addTracks(project, 'audio', saved.addedSound ?? []);
       await this.addTracks(project, 'subtitle', saved.added);
       project.restore(saved);
@@ -245,17 +293,18 @@ class App {
     this.page = page;
   }
 
-  async #examine(project: Project) {
-    const { path } = project.file;
+  async #examine(project: Project, opening: Opening) {
+    const { path, video } = project.file;
     const source = JSON.stringify(path);
     const script = `import vapoursynth as vs\nvs.core.tracer.Source(${source}).set_output()\n`;
     try {
-      const { bars, fields } = await api.examine(script);
+      const { bars, fields } = await api.examine(path, script, video.samples);
       project.bars = bars;
       project.fields = fields;
     } catch {
       // The preview shows what is wrong.
     }
+    opening.phase = 'done';
   }
 
   select(project: Project) {

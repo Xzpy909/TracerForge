@@ -30,6 +30,8 @@ export interface VideoInfo {
     dolbyVision: { profile: string; result: string | null } | null;
     hdr10Plus: boolean;
   };
+  /** Frames to look at for black bars and interlacing. */
+  samples: number[];
   /** What each encoder is told about the colors: options and their values. */
   colors: Record<EncoderId, [string, string][]>;
 }
@@ -55,6 +57,36 @@ export interface TrackInfo {
   marks: string[];
   /** How much later to play it, in milliseconds. */
   delay: number;
+}
+
+/** What the start of a file tells. */
+export interface Opened {
+  /** Such as "MKV". */
+  container: string;
+  codec: string;
+  width: number;
+  height: number;
+  fps: [number, number] | null;
+  duration: number | null;
+  audio: number;
+  subtitles: number;
+  chapters: number;
+  attachments: number;
+}
+
+/** What is new about a file that is being opened. */
+export interface OpeningNews {
+  phase?: 'contents' | 'frames' | 'hdr' | 'picture' | 'checks' | 'done';
+  size?: number;
+  contents?: Opened;
+  read?: number;
+  frames?: number;
+  time?: number;
+  damaged?: number;
+  known?: 'before' | 'table';
+  hdr?: string[];
+  checked?: number;
+  places?: number;
 }
 
 export interface Bars {
@@ -180,6 +212,8 @@ async function picture(command: string, args: Record<string, unknown>): Promise<
 }
 
 export const openFile = (path: string) => invoke<FileInfo>('open_file', { path });
+/** Stops reading a file, so that `openFile` fails. */
+export const stopOpening = (path: string) => invoke<void>('stop_opening', { path });
 export const openSubtitles = (path: string) =>
   invoke<TrackInfo[]>('open_subtitles', { path });
 /** Describes the sound in a file. */
@@ -193,7 +227,8 @@ export const sizeOfFile = (path: string) => invoke<number | null>('size_of_file'
 export const previewOpen = (script: string) => invoke<unknown>('preview_open', { script });
 export const previewFrame = (output: number, number: number) =>
   picture('preview_frame', { output, number });
-export const examine = (script: string) => invoke<Findings>('examine', { script });
+export const examine = (path: string, script: string, samples: number[]) =>
+  invoke<Findings>('examine', { path, script, samples });
 
 export const queueAdd = (job: Job) => invoke<number>('queue_add', { job });
 export const queueRun = (isRunning: boolean) => invoke<void>('queue_run', { isRunning });

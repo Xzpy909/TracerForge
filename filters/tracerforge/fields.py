@@ -5,8 +5,6 @@ What videos say about themselves is often wrong, so this looks at the pictures.
 
 import numpy as np
 
-# How many places to look at.
-PLACES = 16
 # How much better one explanation must be than the other.
 ORDER_MARGIN = 1.04
 COMB_MARGIN = 1.5
@@ -18,7 +16,7 @@ def _luma(clip, number):
         return np.asarray(frame[0]).astype(np.int32), flag
 
 
-def _look(before, picture, after):
+def _compare(before, picture, after):
     """What a picture is: "top" or "bottom" first, "whole", or None if it does
     not move enough to tell.
 
@@ -44,23 +42,22 @@ def _look(before, picture, after):
     return None
 
 
-def examine(clip):
-    """Looks at some places all over a clip."""
-    found = {"top": 0, "bottom": 0, "whole": 0, None: 0}
-    flags = []
-    last = clip.num_frames - 2
-    numbers = {max(1, last * (2 * place + 1) // (2 * PLACES)) for place in range(PLACES)}
-    for number in sorted(numbers):
-        if number > last:
-            break
-        pictures, told = zip(*(_luma(clip, number + step) for step in (-1, 0, 1)))
-        flags += [flag for flag in told if flag is not None]
-        found[_look(*pictures)] += 1
-    fields = found["top"] + found["bottom"]
+def look(clip, number):
+    """What the frame of a number is, and what those around it say about themselves."""
+    pictures, told = zip(*(_luma(clip, number + step) for step in (-1, 0, 1)))
+    return {"kind": _compare(*pictures), "flags": [flag for flag in told if flag is not None]}
+
+
+def decide(looks):
+    """Puts looks at some places all over a clip together."""
+    kinds = [one["kind"] for one in looks]
+    flags = [flag for one in looks for flag in one["flags"]]
+    top, bottom, whole = (kinds.count(kind) for kind in ("top", "bottom", "whole"))
+    fields = top + bottom
     is_top_first = None
-    if found["top"] != found["bottom"]:
-        is_top_first = found["top"] > found["bottom"]
+    if top != bottom:
+        is_top_first = top > bottom
     elif flags:
         is_top_first = 2 * sum(flags) >= len(flags)
     # Single pictures can be mistaken, for example at cuts.
-    return {"isInterlaced": fields > 1 and fields > found["whole"] / 4, "isTopFirst": is_top_first}
+    return {"isInterlaced": fields > 1 and fields > whole / 4, "isTopFirst": is_top_first}
