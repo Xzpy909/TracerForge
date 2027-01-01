@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use std::{env, fs, process};
 
 use crate::source::Reader;
@@ -55,6 +55,52 @@ pub struct Scan {
 
 /// How many pictures to find before telling about it.
 const STEP: usize = 64;
+
+/// Finds out whether skipping what is in the packets is faster than reading it.
+/// Most drives are quicker at skipping, but hard disks can lose a lot of time with
+/// each jump. So this tries both for a moment and keeps what gets further.
+struct Pace {
+    skips: bool,
+    start: Instant,
+    /// Where the current try began.
+    from: u64,
+    /// Bytes per second of the first try.
+    first: Option<f64>,
+    is_decided: bool,
+}
+
+impl Pace {
+    const TRY: Duration = Duration::from_millis(500);
+
+    fn new(from: u64) -> Pace {
+        Pace {
+            skips: false,
+            start: Instant::now(),
+            from,
+            first: None,
+            is_decided: false,
+        }
+    }
+
+    fn update(&mut self, position: u64, elapsed: Duration) {
+        if self.is_decided || elapsed < Pace::TRY {
+            return;
+        }
+        let speed = position.saturating_sub(self.from) as f64 / elapsed.as_secs_f64();
+        match self.first {
+            None => {
+                self.first = Some(speed);
+                self.skips = true;
+                self.from = position;
+                self.start = Instant::now();
+            }
+            Some(first) => {
+                self.skips = speed > first;
+                self.is_decided = true;
+            }
+        }
+    }
+}
 
 /// All pictures of a video stream, in the order in which they are shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,16 +167,17 @@ impl Index {
         let mut packets = Vec::new();
         let mut scan = Scan::default();
         let mut amounts = vec![Amount::default(); count];
+        let mut pace = Pace::new(source.position().unwrap_or(0));
         loop {
-            match source.next_packet() {
+            match source.next_found(pace.skips) {
                 Ok(Some(packet)) => {
                     if let Some(amount) = amounts.get_mut(packet.stream) {
-                        amount.add(packet.data.len() as u64);
+                        amount.add(packet.size);
                     }
                     if packet.stream != stream {
                         continue;
                     }
-                    let Some(time) = packet.time.filter(|_| !packet.shown.is_empty()) else {
+                    let Some(time) = packet.time.filter(|_| packet.is_shown) else {
                         continue;
                     };
                     packets.push((time, packet.is_key));
@@ -143,6 +190,9 @@ impl Index {
                             ..scan
                         };
                         progress(scan);
+                        if let Some(position) = scan.position {
+                            pace.update(position, pace.start.elapsed());
+                        }
                     }
                 }
                 Ok(None) => break,
@@ -597,6 +647,22 @@ mod tests {
         assert_eq!(index(3, 1).samples(16), [1]);
         assert_eq!(index(2, 1).samples(16), []);
         assert_eq!(index(0, 1).samples(16), []);
+    }
+
+    #[test]
+    fn keeps_what_is_faster() {
+        let second = Duration::from_secs(1);
+        for (position, skips) in [(1500, true), (1050, false)] {
+            let mut pace = Pace::new(0);
+            pace.update(50, second / 10);
+            assert!(!pace.skips);
+            pace.update(100, second);
+            assert!(pace.skips);
+            pace.update(position, second * if skips { 1 } else { 20 });
+            assert_eq!(pace.skips, skips);
+            pace.update(u64::MAX, second);
+            assert_eq!(pace.skips, skips);
+        }
     }
 
     #[test]

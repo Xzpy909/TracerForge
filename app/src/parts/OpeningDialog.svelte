@@ -65,7 +65,7 @@
             ]
           : [],
         why: isReadingAll
-          ? `${kinds} files do not list their frames, so the whole file is read, but only the first time.`
+          ? `${kinds} files do not list their frames, so this goes through the whole file, but only the first time.`
           : '',
         warning: opening.damage,
       },

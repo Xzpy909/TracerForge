@@ -37,6 +37,15 @@ pub(crate) enum Reader {
     Other(Box<OtherFile>),
 }
 
+/// A packet without its data.
+pub(crate) struct Found {
+    pub stream: usize,
+    pub time: Option<i64>,
+    pub is_key: bool,
+    pub is_shown: bool,
+    pub size: u64,
+}
+
 /// Why nothing could be read.
 #[derive(Debug, Clone)]
 pub struct SourceError {
@@ -252,6 +261,34 @@ impl Source {
             Reader::Other(file) => file.seek(time)?,
         }
         Ok(())
+    }
+
+    /// What is known about the next packet of the selected streams without its data,
+    /// or `None` at the end. MKV files can skip the data, if that is wanted.
+    pub(crate) fn next_found(&mut self, skips: bool) -> Result<Option<Found>, SourceError> {
+        if let Reader::Mkv(file) = &mut self.reader
+            && skips
+        {
+            let Some(frame) = file.next_frame_info()? else {
+                return Ok(None);
+            };
+            let mut tracks = file.tracks().iter();
+            let stream = tracks.position(|track| track.number == frame.track);
+            return Ok(Some(Found {
+                stream: stream.unwrap_or(usize::MAX),
+                time: frame.time,
+                is_key: frame.is_key,
+                is_shown: !frame.is_invisible,
+                size: frame.size,
+            }));
+        }
+        Ok(self.next_packet()?.map(|packet| Found {
+            stream: packet.stream,
+            time: packet.time,
+            is_key: packet.is_key,
+            is_shown: !packet.shown.is_empty(),
+            size: packet.data.len() as u64,
+        }))
     }
 
     /// The next packet of the selected streams, or `None` at the end.
