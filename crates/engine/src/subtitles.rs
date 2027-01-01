@@ -148,6 +148,8 @@ pub fn describe(path: &Path) -> Result<Vec<TrackInfo>, String> {
             fits_mp4: false,
             bytes: Some(bytes),
             packets: None,
+            marks: Vec::new(),
+            delay: 0,
         })
         .collect())
 }
@@ -392,7 +394,7 @@ fn long_code(code: &str) -> Option<String> {
 
 /// The language in a name such as `Moonforge.hu.forced.srt`, and whether the
 /// subtitles are forced.
-fn from_name(path: &Path) -> (Option<String>, bool) {
+pub fn from_name(path: &Path) -> (Option<String>, bool) {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     // The first part is the title.
     let words: Vec<&str> = stem.split(['.', '_']).skip(1).collect();

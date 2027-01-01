@@ -235,7 +235,7 @@ impl Source {
                     facts: facts.collect(),
                 }
             }
-            Reader::Other(_) => Origin::default(),
+            Reader::Other(_) | Reader::Bare(_) => Origin::default(),
         };
         if matches!(self.reader, Reader::Mkv(_)) {
             let tags = self.details()?.tags;

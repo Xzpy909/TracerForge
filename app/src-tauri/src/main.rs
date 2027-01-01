@@ -133,6 +133,14 @@ async fn open_subtitles(app: AppHandle, path: String) -> Result<serde_json::Valu
 }
 
 #[tauri::command]
+async fn open_sound(app: AppHandle, path: String) -> Result<serde_json::Value, String> {
+    away(app, move |app| {
+        program::describe_sound(&app.tools(), Path::new(&path))
+    })
+    .await
+}
+
+#[tauri::command]
 async fn preview_open(app: AppHandle, script: String) -> Result<Vec<(u32, Output)>, String> {
     away(app, move |app| app.ask(|preview| preview.open(&script))).await
 }
@@ -620,6 +628,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_file,
             open_subtitles,
+            open_sound,
             preview_open,
             preview_frame,
             examine,
