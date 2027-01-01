@@ -19,11 +19,11 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tracerforge_shared::bars::{self, Bars};
 use tracerforge_shared::job::Job;
 use tracerforge_shared::preview::{Failure, Fields, Output, Preview, Screen};
-use tracerforge_shared::tools::Tools;
+use tracerforge_shared::tools::{Tools, quiet};
 use tracerforge_shared::update::Places;
 use tracerforge_shared::{program, update};
 
-use crate::queue::{Queue, QueueState};
+use crate::queue::{Plan, Queue, QueueState, WhenDone};
 use crate::release::{Memo, Release, Source};
 
 struct App {
@@ -189,8 +189,21 @@ fn size_of_file(path: PathBuf) -> Option<u64> {
 }
 
 #[tauri::command]
-fn queue_add(app: State<App>, job: Job) -> u64 {
-    app.queue.add(job, app.tools())
+fn queue_add(
+    app: State<App>,
+    job: Job,
+    about: serde_json::Value,
+    replaces: Option<u64>,
+) -> Result<u64, String> {
+    app.queue.add(job, about, app.tools(), replaces)
+}
+
+/// Brings back the jobs of the last time, and what the window knows about them.
+/// The programs have to be chosen before.
+#[tauri::command]
+fn queue_load(app: State<App>) -> Vec<(u64, serde_json::Value)> {
+    app.queue.load(&app.tools());
+    app.queue.abouts()
 }
 
 #[tauri::command]
@@ -199,8 +212,98 @@ fn queue_run(app: State<App>, is_running: bool) {
 }
 
 #[tauri::command]
-fn queue_remove(app: State<App>, id: u64) {
-    app.queue.remove(id);
+fn queue_remove(app: State<App>, ids: Vec<u64>) {
+    app.queue.remove(&ids);
+}
+
+#[tauri::command]
+fn queue_restore(app: State<App>) {
+    app.queue.restore();
+}
+
+#[tauri::command]
+fn queue_order(app: State<App>, ids: Vec<u64>) {
+    app.queue.order(&ids);
+}
+
+#[tauri::command]
+fn queue_switch(app: State<App>, ids: Vec<u64>, is_on: bool) {
+    app.queue.switch(&ids, is_on);
+}
+
+#[tauri::command]
+fn queue_again(app: State<App>, ids: Vec<u64>) {
+    app.queue.again(&ids);
+}
+
+#[tauri::command]
+fn queue_stop(app: State<App>, id: u64, waits_again: bool) {
+    app.queue.cancel(id, waits_again);
+}
+
+#[tauri::command]
+fn queue_plan(app: State<App>, plan: Plan) {
+    app.queue.plan(plan);
+}
+
+/// Does not do what was planned for the end of the jobs.
+#[tauri::command]
+fn queue_stay(app: State<App>) {
+    app.queue.stay();
+}
+
+/// Turns the computer off, or lets it sleep.
+#[tauri::command]
+async fn rest_computer(app: AppHandle, how: WhenDone) -> Result<(), String> {
+    away(app, move |app| {
+        app.queue.stay();
+        #[cfg(windows)]
+        let (program, arguments): (_, &[&str]) = match how {
+            WhenDone::Shutdown => ("shutdown", &["/s", "/t", "0"]),
+            WhenDone::Hibernate => ("shutdown", &["/h"]),
+            WhenDone::Sleep => (
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "Add-Type -AssemblyName System.Windows.Forms; \
+                     if (-not [Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { exit 1 }",
+                ],
+            ),
+            WhenDone::Nothing | WhenDone::Close => return Ok(()),
+        };
+        #[cfg(not(windows))]
+        let (program, arguments): (_, &[&str]) = match how {
+            WhenDone::Shutdown => ("systemctl", &["poweroff"]),
+            WhenDone::Hibernate => ("systemctl", &["hibernate"]),
+            WhenDone::Sleep => ("systemctl", &["suspend"]),
+            WhenDone::Nothing | WhenDone::Close => return Ok(()),
+        };
+        let output = quiet(Path::new(program)).args(arguments).output();
+        let output = output.map_err(|error| format!("{program}: {error}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        Err(format!("The computer did not do it. {}", said.trim()))
+    })
+    .await
+}
+
+/// Opens the folder of a file, with the file selected where that is possible.
+#[tauri::command]
+fn show_in_folder(path: PathBuf) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // It has its own way to read quotes.
+        let mut explorer = quiet(Path::new("explorer"));
+        explorer.raw_arg(format!("/select,\"{}\"", path.display()));
+        explorer.spawn().map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(windows))]
+    opener::open(path.parent().unwrap_or(&path)).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -477,7 +580,9 @@ async fn download_update(app: AppHandle) -> Result<(), String> {
 struct Session {
     /// What the window wants to remember.
     window: serde_json::Value,
-    /// The jobs that wait, with the numbers that the window knows them by.
+    /// Version 0.1.2 and older put the jobs that wait here, with their numbers. Now
+    /// the queue keeps them.
+    #[serde(default, skip_serializing)]
     jobs: Vec<(u64, Job)>,
 }
 
@@ -495,7 +600,7 @@ async fn install_update(app: AppHandle, session: Option<serde_json::Value>) -> R
             if !app.queue.rest() {
                 return Err("A job is still running.".into());
             }
-            let jobs = app.queue.waiting();
+            let jobs = Vec::new();
             write_json(&app.session, &Session { window, jobs })?;
         }
         if let Err(error) = release::install(&path, &asset(app)?, opens_again) {
@@ -511,14 +616,20 @@ async fn install_update(app: AppHandle, session: Option<serde_json::Value>) -> R
     Ok(())
 }
 
-/// What was open before an update, once. The jobs are in the queue then, and wait.
+/// What was open before an update, once.
 #[tauri::command]
-fn take_session(app: State<App>) -> Option<(serde_json::Value, BTreeMap<u64, u64>)> {
+fn take_session(app: State<App>) -> Option<serde_json::Value> {
     let text = fs::read(&app.session).ok()?;
     let _ = fs::remove_file(&app.session);
     let Session { window, jobs } = serde_json::from_slice(&text).ok()?;
-    let add = |(old, job)| (old, app.queue.add(job, app.tools()));
-    Some((window, jobs.into_iter().map(add).collect()))
+    let sources: Vec<(u64, serde_json::Value)> =
+        serde_json::from_value(window["jobSources"].clone()).unwrap_or_default();
+    for (old, job) in jobs {
+        let source = sources.iter().find(|(id, _)| *id == old);
+        let about = source.map(|(_, about)| about.clone()).unwrap_or_default();
+        let _ = app.queue.add(job, about, app.tools(), None);
+    }
+    Some(window)
 }
 
 #[tauri::command]
@@ -583,7 +694,7 @@ fn main() {
                 found: Mutex::new(found),
                 own: Mutex::default(),
                 preview: Mutex::default(),
-                queue: Queue::start(),
+                queue: Queue::start(config.join("jobs.json"), program::run),
                 settings: config.join("settings.json"),
                 updating: Mutex::default(),
                 rebuilding: Mutex::default(),
@@ -626,8 +737,18 @@ fn main() {
             exists,
             size_of_file,
             queue_add,
+            queue_load,
             queue_run,
             queue_remove,
+            queue_restore,
+            queue_order,
+            queue_switch,
+            queue_again,
+            queue_stop,
+            queue_plan,
+            queue_stay,
+            rest_computer,
+            show_in_folder,
             queue_state,
             job_text,
             job_picture,

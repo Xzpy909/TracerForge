@@ -1,7 +1,8 @@
 /* The state of the window. */
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from './api.ts';
-import type { JobState, Plan, Programs } from './api.ts';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import type { JobSource, JobState, Plan, Programs, WhenDone } from './api.ts';
 import { type Languages, keptLanguages, withoutPairs } from './container.ts';
 import { baseName } from './format.ts';
 import type { MenuItem } from './menu.ts';
@@ -17,13 +18,16 @@ import {
 import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { AppUpdater } from './updates.svelte.ts';
-import type { SavedProject, Session } from './session.ts';
+import type { Session } from './session.ts';
 import { about, summary } from './jobs.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
 
 const VIDEOS =
   'mkv mp4 m4v mov webm 3gp m2ts mts ts m2t vob mpg mpeg avi divx wmv asf flv f4v ogv ogm mxf dv'.split(' ');
 const SUBTITLES = 'srt ass ssa vtt sup idx sub ttml dfxp smi stl scc lrc'.split(' ');
+
+/** How long the user can stop what happens after the jobs. */
+const GRACE = 30_000;
 
 export type EntryList = 'profiles' | 'filterPresets' | 'templates';
 export type Dialog =
@@ -34,17 +38,6 @@ export type Dialog =
   | { name: 'updates' }
   | { name: 'news' }
   | { name: 'entries'; list: EntryList };
-
-/** What only the window knows about a job. */
-interface JobSource {
-  frames: number;
-  fps: number;
-  /** The encoder and its main settings, in a few words. */
-  summary?: string;
-  facts?: [string, string][];
-  /** All that was set, to change it again. */
-  saved?: SavedProject;
-}
 
 class App {
   page = $state<'edit' | 'jobs'>('edit');
@@ -104,14 +97,17 @@ class App {
   /** Where a selection with Shift begins. */
   #anchor: number | null = null;
   plan = $state<Plan>({ stopsAfterJob: false, whenDone: 'nothing' });
+  /** What is about to happen because all jobs are done, and when. */
+  ending = $state.raw<{ how: WhenDone; at: number } | null>(null);
   /** How many jobs can be brought back. */
   removed = $state(0);
   #forgetting: ReturnType<typeof setTimeout> | undefined;
 
   hasWork = $derived(this.activeJob !== null || this.waiting.some((job) => job.isOn));
 
-  /** Whether a job runs, or the next one is about to. */
-  isBusy = $derived(this.activeJob !== null || (this.isRunning && this.hasWork));
+  /** Whether a job runs, or the next one is about to. The queue stops by itself when
+      nothing is left, which is a moment after the last job says that it is done. */
+  isBusy = $derived(this.activeJob !== null || this.isRunning);
 
   async start() {
     const saved = (await api.loadSettings()) as Partial<
@@ -125,8 +121,10 @@ class App {
     this.isLoaded = true;
     await this.releases.start();
     void this.updater.start();
+    await this.#loadSources();
     const before = await api.takeSession();
-    if (before) await this.#restore(...before);
+    if (before) await this.#restore(before);
+    await this.refresh();
     await this.openFiles(await api.firstFiles());
   }
 
@@ -235,14 +233,18 @@ class App {
       page: this.page,
       projects: this.projects.map(({ saved }) => saved),
       current: this.current?.file.path ?? null,
-      jobSources: [...this.jobSources],
     };
   }
 
-  async #restore({ page, projects, current, jobSources }: Session, jobs: Record<number, number>) {
-    for (const [old, source] of jobSources) {
-      if (old in jobs) this.jobSources.set(jobs[old], source);
+  async #loadSources() {
+    for (const [id, source] of await api.queueLoad()) {
+      if (source) this.jobSources.set(id, source);
     }
+  }
+
+  async #restore({ page, projects, current }: Session) {
+    // An older version has its jobs in there.
+    await this.#loadSources();
     await this.refresh();
     for (const saved of projects) {
       const project = await this.#openVideo(saved.path, firstTemplates()[0]);
@@ -360,14 +362,15 @@ class App {
   async addJob(overwrite: boolean, isStarted: boolean, replaces: number | null = null) {
     const project = this.current;
     if (!project) return;
-    const id = await api.queueAdd(project.job(overwrite), replaces);
-    this.jobSources.set(id, {
+    const source: JobSource = {
       frames: project.file.video.frames,
       fps: project.fps,
       summary: summary(project),
       facts: about(project),
-      saved: project.saved,
-    });
+      saved: { ...project.saved, jobId: null },
+    };
+    const id = await api.queueAdd(project.job(overwrite), source, replaces);
+    this.jobSources.set(id, source);
     if (isStarted) await api.queueRun(true);
     await this.refresh();
     if (!isStarted && replaces === null) return;
@@ -438,6 +441,24 @@ class App {
     await this.refresh();
   }
 
+  /** Keeps the computer and the window as they are. */
+  async stay() {
+    await api.queueStay();
+    await this.refresh();
+  }
+
+  /** Does what was planned for the end of the jobs. */
+  async end() {
+    const how = this.ending?.how;
+    await this.stay();
+    if (how === 'close') return getCurrentWindow().close();
+    try {
+      if (how) await api.restComputer(how);
+    } catch (error) {
+      this.message = String(error);
+    }
+  }
+
   async removeJobs(ids: number[]) {
     const isMine = (job: JobState) => ids.includes(job.id);
     const list = this.waiting.some(isMine) ? this.waiting : this.finished;
@@ -465,6 +486,8 @@ class App {
     this.jobs = state.jobs;
     this.isRunning = state.isRunning;
     this.plan = state.plan;
+    if (!state.due) this.ending = null;
+    else if (!this.ending) this.ending = { how: state.due, at: Date.now() + GRACE };
     this.picked = this.picked.filter((id) => this.jobs.some((job) => job.id === id));
     for (const project of this.projects) {
       // It runs already, or is gone.

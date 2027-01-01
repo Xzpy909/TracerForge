@@ -101,13 +101,14 @@ export class Project {
     const others = $state.snapshot({ crop, cuts, zones, container, hdr, tracks });
     const filters = toChoices(this.filters);
     const added = addedFiles(file);
-    return { path: file.path, frame, encoder, values, profile, target, filters, added, ...others };
+    return { path: file.path, frame, encoder, values, profile, target, filters, added, jobId: this.jobId, ...others };
   }
 
   /** Goes back to what was set before. The tracks of added files have to be there. */
   restore(saved: SavedProject) {
     const { crop, encoder, values, profile, container, hdr, target } = saved;
     Object.assign(this, { crop, encoder, values, profile, container, hdr, target });
+    this.jobId = saved.jobId ?? null;
     this.filters = toFilters(saved.filters);
     this.cuts = saved.cuts.map((part) => ({ ...part, id: newId() }));
     this.zones = saved.zones.map((part) => ({ ...part, id: newId() }));

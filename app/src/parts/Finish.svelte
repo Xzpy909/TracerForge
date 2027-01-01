@@ -53,7 +53,7 @@
       return { text: 'This file exists.', button: 'Replace', act: () => void add(true, isStarted) };
     }
     if (rival) {
-      const act = () => void app.addJob(false, false, rival.id);
+      const act = () => change(rival.id);
       return { text: 'A job already makes this file.', button: 'Replace job', act };
     }
     if (project.isHdr && isEightBit(encoder, values)) {
@@ -82,7 +82,13 @@
     }
   }
 
+  /** Puts the settings in a job, or in a new one. */
   function change(id: number | null) {
+    const own = app.waiting.find((job) => job.id === project.jobId);
+    if (id === null && own?.target === project.targetFile) {
+      error = 'The new job needs another target file.';
+      return;
+    }
     replaces = id;
     void add(false, false);
   }

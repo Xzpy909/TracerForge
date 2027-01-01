@@ -42,7 +42,7 @@
       }),
       getCurrentWindow().onCloseRequested(async (event) => {
         if (app.activeJob) {
-          const question = `${app.activeJob.name} is not finished. Close anyway?`;
+          const question = `${app.activeJob.name} is not finished. It starts from the beginning next time. Close anyway?`;
           const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
           if (!isSure) return event.preventDefault();
         }
@@ -61,7 +61,7 @@
   // The jobs go on by themselves, so ask how they are.
   $effect(() => {
     const timer = setInterval(() => {
-      if (app.hasWork) void app.refresh();
+      if (app.hasWork || app.isBusy) void app.refresh();
     }, 500);
     return () => clearInterval(timer);
   });
@@ -75,8 +75,31 @@
 
   // An update that waits for the jobs starts when the last one is finished.
   $effect(() => {
-    if (app.releases.isAfterJobs && !app.isBusy) void app.releases.go();
+    if (app.releases.isAfterJobs && !app.isBusy && !app.ending) void app.releases.go();
   });
+
+  let secondsToEnd = $state(0);
+  $effect(() => {
+    const { ending } = app;
+    if (!ending) return;
+    const count = () => {
+      secondsToEnd = Math.max(0, Math.ceil((ending.at - Date.now()) / 1000));
+      if (secondsToEnd) return;
+      clearInterval(timer);
+      void app.end();
+    };
+    const timer = setInterval(count, 250);
+    count();
+    return () => clearInterval(timer);
+  });
+
+  const ENDINGS = {
+    nothing: '',
+    close: 'TracerForge closes',
+    sleep: 'The computer sleeps',
+    hibernate: 'The computer hibernates',
+    shutdown: 'The computer shuts down',
+  };
 
   function key(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
@@ -145,6 +168,13 @@
   {/if}
   <footer>
     <span class="mono cut">{status}</span>
+    {#if app.ending}
+      <span class="ending" role="status">
+        All jobs are done. {ENDINGS[app.ending.how]} in {secondsToEnd} s.
+      </span>
+      <button class="link undo" onclick={() => app.stay()}>Cancel</button>
+      <span class="grow"></span>
+    {/if}
     {#if app.removed}
       <span>{app.removed === 1 ? 'Job removed' : `${app.removed} jobs removed`}</span>
       <button class="link undo" onclick={() => app.restoreJobs()}>Undo</button>
@@ -232,6 +262,10 @@
     gap: 14px;
     grid-column: 1 / -1;
     justify-content: space-between;
+  }
+
+  .ending {
+    color: var(--warm);
   }
 
   .undo {

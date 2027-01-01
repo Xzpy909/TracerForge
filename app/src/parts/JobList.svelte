@@ -3,7 +3,7 @@
   import type { JobState } from '../lib/api.ts';
   import { showInFolder } from '../lib/api.ts';
   import { app } from '../lib/app.svelte.ts';
-  import { type Move, dropped, moved } from '../lib/jobs.ts';
+  import { type Move, dropped, moved } from '../lib/moves.ts';
   import type { MenuItem } from '../lib/menu.ts';
   import Icon from './Icon.svelte';
   import JobCard from './JobCard.svelte';

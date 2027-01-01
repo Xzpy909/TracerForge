@@ -1,6 +1,6 @@
 /* What the Rust side offers, see src-tauri/src/main.rs. */
 import { invoke } from '@tauri-apps/api/core';
-import type { Session } from './session.ts';
+import type { SavedProject, Session } from './session.ts';
 
 export interface FileInfo {
   path: string;
@@ -145,7 +145,20 @@ export interface JobState {
 export interface Plan {
   /** Whether to pause when the job that runs is finished. */
   stopsAfterJob: boolean;
-  whenDone: 'nothing' | 'close' | 'sleep' | 'hibernate' | 'shutdown';
+  whenDone: WhenDone;
+}
+
+export type WhenDone = 'nothing' | 'close' | 'sleep' | 'hibernate' | 'shutdown';
+
+/** What only the window knows about a job. */
+export interface JobSource {
+  frames: number;
+  fps: number;
+  /** The encoder and its main settings, in a few words. */
+  summary?: string;
+  facts?: [string, string][];
+  /** All that was set, to change it again. */
+  saved?: SavedProject;
 }
 
 /** Paths of the programs, empty if one is not found. */
@@ -196,8 +209,10 @@ export const previewFrame = (output: number, number: number) =>
 export const examine = (script: string) => invoke<Findings>('examine', { script });
 
 /** Adds a job, or puts it in the place of one that waits. */
-export const queueAdd = (job: Job, replaces: number | null = null) =>
-  invoke<number>('queue_add', { job, replaces });
+export const queueAdd = (job: Job, about: JobSource, replaces: number | null) =>
+  invoke<number>('queue_add', { job, about, replaces });
+/** Brings back the jobs of the last time. Gives what was said about each. */
+export const queueLoad = () => invoke<[number, JobSource | null][]>('queue_load');
 export const queueRun = (isRunning: boolean) => invoke<void>('queue_run', { isRunning });
 /** Takes jobs off the list that do not run. */
 export const queueRemove = (ids: number[]) => invoke<void>('queue_remove', { ids });
@@ -213,9 +228,18 @@ export const queueAgain = (ids: number[]) => invoke<void>('queue_again', { ids }
 export const queueStop = (id: number, waitsAgain: boolean) =>
   invoke<void>('queue_stop', { id, waitsAgain });
 export const queuePlan = (plan: Plan) => invoke<void>('queue_plan', { plan });
+/** Does not do what was planned for the end. */
+export const queueStay = () => invoke<void>('queue_stay');
+export const restComputer = (how: WhenDone) => invoke<void>('rest_computer', { how });
 export const showInFolder = (path: string) => invoke<void>('show_in_folder', { path });
 export const queueState = () =>
-  invoke<{ isRunning: boolean; plan: Plan; jobs: JobState[] }>('queue_state');
+  invoke<{
+    isRunning: boolean;
+    plan: Plan;
+    /** What has to happen now, because all jobs are done. */
+    due: WhenDone | null;
+    jobs: JobState[];
+  }>('queue_state');
 export const jobText = (id: number, from: number) =>
   invoke<[string[], string]>('job_text', { id, from });
 export const jobPicture = (id: number) => picture('job_picture', { id });
@@ -278,9 +302,8 @@ export const downloadUpdate = () => invoke<void>('download_update');
     and `takeSession` gives that back. */
 export const installUpdate = (session: Session | null) =>
   invoke<void>('install_update', { session });
-/** What was open before an update, and the new number of each job that waits. */
-export const takeSession = () =>
-  invoke<[Session, Record<number, number>] | null>('take_session');
+/** What was open before an update. */
+export const takeSession = () => invoke<Session | null>('take_session');
 export const openReleasePage = () => invoke<void>('open_release_page');
 
 export const loadSettings = () => invoke<unknown>('load_settings');

@@ -17,6 +17,7 @@ import {
 import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, pictureFactor, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
+import { dropped, moved } from '../src/lib/moves.ts';
 import { addedFiles, restoreTracks } from '../src/lib/session.ts';
 import { restOf } from '../src/lib/size.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
@@ -292,4 +293,15 @@ test('knows how much there is besides the video', () => {
   assert.deepEqual(rest(), { bytes: 8000, isComplete: false });
   file.tracks[0].codec = 'PCM 2.0';
   assert.deepEqual(rest(), { bytes: 8000 + 2400 + 800, isComplete: true });
+});
+
+test('moves jobs', () => {
+  const ids = [1, 2, 3, 4, 5];
+  assert.deepEqual(moved(ids, [2, 4], 'up'), [2, 1, 4, 3, 5]);
+  assert.deepEqual(moved(ids, [1, 2, 4], 'up'), [1, 2, 4, 3, 5]);
+  assert.deepEqual(moved(ids, [2, 3, 5], 'down'), [1, 4, 2, 3, 5]);
+  assert.deepEqual(moved(ids, [4, 2], 'top'), [2, 4, 1, 3, 5]);
+  assert.deepEqual(moved(ids, [1, 3], 'bottom'), [2, 4, 5, 1, 3]);
+  assert.deepEqual(dropped(ids, [1, 4], 2), [2, 1, 4, 3, 5]);
+  assert.deepEqual(dropped(ids, [1], 5), [2, 3, 4, 5, 1]);
 });
