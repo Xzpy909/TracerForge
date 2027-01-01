@@ -4,9 +4,11 @@ use std::path::Path;
 
 use serde::Serialize;
 use tracerforge_media::{
-    Chapter, Codec, Index, Source, SourceError, Stream, StreamKind, date_text, obstacle, profile,
+    Chapter, Codec, Index, Seeker, Source, SourceError, Stream, StreamKind, date_text, obstacle,
+    profile,
 };
 
+use crate::colors::{ColorOptions, Colors};
 use crate::hdr::{self, HdrInfo};
 use crate::mux::mp4_codec;
 
@@ -42,6 +44,8 @@ pub struct VideoInfo {
     pub is_hdr: bool,
     /// What it says about each of its pictures.
     pub hdr: HdrInfo,
+    /// What the encoders are told about its colors.
+    pub colors: ColorOptions,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -104,6 +108,7 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
     let video = main_video(&source)?;
     let details = source.details().map_err(text)?;
     let origin = origin(&mut source).map_err(text)?;
+    let mastering = source.mastering(&video).map_err(text)?;
     let index = Index::open(path, &mut source, video.index, progress).map_err(text)?;
     if index.is_empty() {
         return Err("The video has no pictures.".into());
@@ -141,8 +146,17 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             name: attachment.name,
             size: attachment.size,
         });
+    // The video itself often knows more about its colors than the file.
+    let first = Source::open(path).ok().and_then(|source| {
+        let mut seeker = Seeker::new(source, video.index, index.clone()).ok()?;
+        seeker.picture(0).ok()
+    });
+    let color = first
+        .as_ref()
+        .map_or(format.color, |picture| picture.color.or(format.color));
+    let colors = Colors::of(color, first.as_deref(), mastering.as_ref());
     let hdr = match Source::open(path) {
-        Ok(source) => hdr::look(source, &video, &index),
+        Ok(source) => hdr::look(source, &video, color.transfer),
         Err(_) => HdrInfo::default(),
     };
     let codec = match profile(&video) {
@@ -166,8 +180,9 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             fps: index.frame_rate(),
             is_constant: index.is_constant(),
             duration: duration as f64 / 1e9,
-            is_hdr: matches!(format.color.transfer, 16 | 18),
+            is_hdr: matches!(color.transfer, 16 | 18),
             hdr,
+            colors: colors.all_options(),
         },
         tracks: tracks.collect(),
         chapters: chapters.collect(),

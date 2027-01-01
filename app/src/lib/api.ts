@@ -30,6 +30,8 @@ export interface VideoInfo {
     dolbyVision: { profile: string; result: string | null } | null;
     hdr10Plus: boolean;
   };
+  /** What each encoder is told about the colors: options and their values. */
+  colors: Record<EncoderId, [string, string][]>;
 }
 
 export interface TrackInfo {
