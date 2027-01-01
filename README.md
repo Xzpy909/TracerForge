@@ -18,11 +18,17 @@ encoding to AV1. x264 and x265 are used as separate programs.
 - Keeps the sound and subtitles that are wanted, one by one or by language, and
   copies them or converts sound to Opus or FLAC: AAC, MP3, AC-3, E-AC-3, DTS, TrueHD,
   Vorbis, ALAC, WMA, PCM and more.
+- Adds sound from other files, such as what another program has encoded: AC-3, E-AC-3, DTS,
+  DTS-HD, TrueHD, AAC, MP3, MP2, FLAC and WAV without a container, and the sound in MKA, M4A,
+  Opus, Ogg and video files. A delay in the name, as in `Whiplash DELAY -21ms.ac3`, is used.
+- Tells Dolby Atmos, DTS-HD MA and DTS:X from the sound itself, not from the names of tracks.
 - Turns the subtitles of MP4 files into ASS for MKV, and adds subtitles from files: SRT,
   ASS, WebVTT, PGS (`.sup`), VobSub (`.idx` with `.sub`), TTML and more. These need an MKV
   file.
 - Zones on the timeline give parts of an AV1 video a better or worse quality.
 - Encodes AV1 with a constant quality, or in two passes for a bitrate or a file size.
+- Tells the encoder about the colors of the source, such as BT.2020 and PQ, and shows that in the
+  command line. For AV1, each of them can be changed.
 - Keeps the Dolby Vision and HDR10+ metadata of HEVC and AV1 videos, matched to
   the frames, the cropping and the new size. Profile 7 becomes 8.1.
 - Can keep the metadata of the source, such as dates, the place and the device.

@@ -52,7 +52,11 @@ OLDER = {
 
 
 def try_older(encode, home, ffmpeg, folder, inputs):
-    """Encodes older formats, with subtitles from a file."""
+    """Encodes older formats, with sound and subtitles from files."""
+    sound = folder / "added.ac3"
+    subprocess.run([ffmpeg, "-v", "error", *inputs, "-vn", str(sound)], check=True)
+    added = [{"index": 0, "file": str(sound), "isSound": True, "action": "copy"}]
+    added += [{**added[0], "action": "flac", "delay": 100}]
     subtitles = folder / "added.srt"
     subtitles.write_text(SUBTITLES, encoding="utf-8")
     for name, (formats, actions) in OLDER.items():
@@ -69,12 +73,14 @@ def try_older(encode, home, ffmpeg, folder, inputs):
             f"vs.core.tracer.Source({str(source)!r}).set_output()\n",
             "encoder": "av1",
             "passes": [["--quantizer", "120", "--speed", "9"]],
-            "tracks": [*tracks, {"index": 0, "file": str(subtitles), "action": "ass"}],
+            "tracks": [*tracks, *added, {"index": 0, "file": str(subtitles), "action": "ass"}],
             "container": {},
         }
         about = run(encode, home, ffmpeg, folder, job)
         if about.count("Subtitle: ass") != actions.count("ass") + 1:
             sys.exit(f"The subtitles are missing:\n{about}")
+        if about.count("Audio: ") != len(actions) - actions.count("ass") + len(added):
+            sys.exit(f"The added sound is missing:\n{about}")
 
 
 def try_interlaced(encode, home, ffmpeg, folder):

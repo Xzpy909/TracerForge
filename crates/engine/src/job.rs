@@ -13,12 +13,15 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tracerforge_media::{
-    Chapter, Color, Index, Mastering, Origin, Source, StreamDates, Tag, obstacle,
+    Chapter, Index, Origin, Source, Stream, StreamDates, StreamKind, Tag, obstacle,
 };
-use tracerforge_shared::job::{Action, Chapters, Control, Encoder, HdrJob, Job, Phase, Picture};
+use tracerforge_shared::job::{
+    Action, Chapters, Control, Encoder, HdrJob, Job, Phase, Picture, TrackJob,
+};
 use tracerforge_shared::tools::{Tools, media_type, quiet, read};
 
 use crate::coded;
+use crate::colors::Colors;
 use crate::file::main_video;
 use crate::hdr::{self, Dolby, Dynamic, Fitted};
 use crate::mkv::{Extras, File};
@@ -131,37 +134,49 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     if job.keep.iter().any(|&(_, last)| last >= index.len()) {
         return Err("A part to keep ends after the video.".into());
     }
+    // Where each track is. Files with subtitles have no streams.
+    let mut origins: Vec<Option<(&Path, Stream)>> = Vec::new();
     for track in &job.tracks {
-        if track.file.is_some() || track.action == Action::Ass {
-            if job.container.is_mp4 {
-                return Err("Subtitles need an MKV file.".into());
-            }
-            if track.file.is_some() {
+        let is_text_file = track.file.is_some() && !track.is_sound;
+        if (is_text_file || track.action == Action::Ass) && job.container.is_mp4 {
+            return Err("Subtitles need an MKV file.".into());
+        }
+        let (path, stream) = match &track.file {
+            Some(_) if is_text_file => {
+                origins.push(None);
                 continue;
             }
-        }
-        let stream = source
-            .streams()
-            .get(track.index)
-            .ok_or("A track is missing.")?;
+            Some(file) => {
+                let opened = Source::open(file);
+                let opened = opened.map_err(|error| format!("{}: {error}", file.display()))?;
+                (&**file, opened.streams().get(track.index).cloned())
+            }
+            None => (&*job.source, source.streams().get(track.index).cloned()),
+        };
+        // The file may be another one by now.
+        let stream = stream.filter(|stream| !track.is_sound || stream.kind == StreamKind::Audio);
+        let stream = stream.ok_or_else(|| format!("{}: the track is missing.", label(track)))?;
         let trouble = match track.action {
-            Action::Copy => stream.blocked.clone().map(|blocked| blocked.to_string()),
-            _ => obstacle(stream).map(|trouble| trouble.what.to_string()),
+            Action::Copy => stream.blocked.clone(),
+            _ => obstacle(&stream).map(|trouble| trouble.what.to_string()),
         };
         if let Some(trouble) = trouble {
             return Err(format!(
-                "Track {} ({}): {trouble}",
-                track.index, stream.codec_name
+                "{} ({}): {trouble}",
+                label(track),
+                stream.codec_name
             ));
         }
         let fits = |id: &String| mux::mp4_codec(id).is_some();
         let is_copied = track.action == Action::Copy;
         if job.container.is_mp4 && is_copied && !stream.codec_id.as_ref().is_some_and(fits) {
             return Err(format!(
-                "Track {} ({}) does not fit into MP4.",
-                track.index, stream.codec_name
+                "{} ({}) does not fit into MP4.",
+                label(track),
+                stream.codec_name
             ));
         }
+        origins.push(Some((path, stream)));
     }
     let keep: Vec<RangeInclusive<usize>> = job.keep.iter().map(|&(a, b)| a..=b).collect();
     let parts = Parts::new(&keep, &index);
@@ -202,56 +217,45 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         is_stopped.store(true, Ordering::Relaxed);
     };
     let (encoded, sounds) = thread::scope(|scope| {
-        let converted = job.tracks.iter().enumerate().map(|(number, track)| {
+        let tracks = job.tracks.iter().zip(&origins).enumerate();
+        let converted = tracks.map(|(number, (track, origin))| {
             let store = workshop.path(&format!("track {number}.packets"));
             let (parts, is_stopped, fail) = (&parts, &is_stopped, &fail);
-            if track.file.is_some() || track.action == Action::Ass {
-                let stream = source.streams().get(track.index);
-                return Some(scope.spawn(move || {
-                    let is_cancelled = || is_stopped.load(Ordering::Relaxed);
-                    let read = match (&track.file, stream) {
-                        (Some(file), _) => subtitles::from_file(file, track.index, picture),
-                        (None, Some(stream)) => {
-                            subtitles::convert(&job.source, stream, picture, is_cancelled)
-                        }
-                        (None, None) => Err("it is missing".into()),
-                    };
-                    let stored = read.and_then(|(described, samples)| {
-                        let mut store = Store::create(&store).map_err(text)?;
-                        let delay = track.delay * 1_000_000;
-                        for sample in subtitles::place(&samples, parts, delay) {
-                            store.write(&sample).map_err(text)?;
-                        }
-                        Ok((described, store))
-                    });
-                    let what = || match &track.file {
-                        Some(file) => file.display().to_string(),
-                        None => format!("Track {}", track.index),
-                    };
-                    stored
-                        .map_err(|error| fail(format!("{}: {error}", what())))
-                        .ok()
-                }));
-            }
-            let stream = &source.streams()[track.index];
-            let target = match track.action {
-                Action::Copy | Action::Ass => return None,
-                Action::Opus => Target::Opus(if track.kbps == 0 { 128 } else { track.kbps }),
-                Action::Flac => Target::Flac,
+            let delay = track.delay * 1_000_000;
+            let target = match (track.action, origin) {
+                (Action::Opus, Some(_)) => {
+                    Target::Opus(if track.kbps == 0 { 128 } else { track.kbps })
+                }
+                (Action::Flac, Some(_)) => Target::Flac,
+                (Action::Copy, Some(_)) => return None,
+                (Action::Ass, _) | (_, None) => {
+                    return Some(scope.spawn(move || {
+                        let is_cancelled = || is_stopped.load(Ordering::Relaxed);
+                        let read = match (&track.file, origin) {
+                            (Some(file), _) => subtitles::from_file(file, track.index, picture),
+                            (None, Some((path, stream))) => {
+                                subtitles::convert(path, stream, picture, is_cancelled)
+                            }
+                            (None, None) => Err("it is missing".into()),
+                        };
+                        let stored = read.and_then(|(described, samples)| {
+                            let mut store = Store::create(&store).map_err(text)?;
+                            for sample in subtitles::place(&samples, parts, delay) {
+                                store.write(&sample).map_err(text)?;
+                            }
+                            Ok((described, store))
+                        });
+                        stored
+                            .map_err(|error| fail(format!("{}: {error}", label(track))))
+                            .ok()
+                    }));
+                }
             };
+            let (path, stream) = origin.as_ref()?;
             Some(scope.spawn(move || {
-                let delay = track.delay * 1_000_000;
-                sound::convert(
-                    &job.source,
-                    stream,
-                    target,
-                    parts,
-                    delay,
-                    &store,
-                    is_stopped,
-                )
-                .map_err(|error| fail(format!("Track {}: {error}", track.index)))
-                .ok()
+                sound::convert(path, stream, target, parts, delay, &store, is_stopped)
+                    .map_err(|error| fail(format!("{}: {error}", label(track))))
+                    .ok()
             }))
         });
         let converted: Vec<_> = converted.collect();
@@ -351,9 +355,8 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
         control.say("Tracks");
     }
     let mut tracks: Vec<(Track, Samples)> = vec![(video, coded.samples)];
-    for (track, converted) in job.tracks.iter().zip(sounds) {
-        let stream = source.streams().get(track.index);
-        let stream = stream.filter(|_| track.file.is_none());
+    for ((track, origin), converted) in job.tracks.iter().zip(&origins).zip(sounds) {
+        let stream = origin.as_ref().map(|(_, stream)| stream);
         let how = match track.action {
             Action::Copy => "copied".to_owned(),
             Action::Ass => "ASS".to_owned(),
@@ -361,26 +364,25 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             Action::Flac => "FLAC".to_owned(),
         };
         let language = track.language.as_deref().unwrap_or("und");
-        control.say(match (stream, &track.file) {
-            (Some(stream), _) => {
-                let name = &stream.codec_name;
-                format!("  {}  {language}  {name}, {how}", track.index)
-            }
-            (None, file) => {
-                let name = file.as_ref().and_then(|file| file.file_name());
-                let name = name.unwrap_or_default().to_string_lossy();
-                format!("  +  {language}  {name}")
+        let codec = stream.map_or("", |stream| &stream.codec_name);
+        control.say(match &track.file {
+            None => format!("  {}  {language}  {codec}, {how}", track.index),
+            Some(file) => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                match codec {
+                    "" => format!("  +  {language}  {name}"),
+                    _ => format!("  +  {language}  {name}: {codec}, {how}"),
+                }
             }
         });
         let (described, samples) = match converted {
             Some((described, store)) => (described, store.read().map_err(text)?),
             None => {
-                let stream = stream.ok_or("A track is missing.")?;
-                let described = sound::copied(stream)?;
+                let (path, stream) = origin.as_ref().ok_or("A track is missing.")?;
                 let delay = track.delay * 1_000_000;
                 (
-                    described,
-                    sound::copy(&job.source, stream, parts.clone(), delay)?,
+                    sound::copied(stream)?,
+                    sound::copy(path, stream, parts.clone(), delay)?,
                 )
             }
         };
@@ -389,9 +391,11 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
             language: track.language.clone(),
             is_default: track.is_default,
             is_forced: track.is_forced,
-            dates: match stream {
-                Some(stream) => dates(stream.index),
-                None => StreamDates::default(),
+            is_for_deaf: stream.is_some_and(|stream| stream.is_for_deaf),
+            is_commentary: stream.is_some_and(|stream| stream.is_commentary),
+            dates: match track.file {
+                None => dates(track.index),
+                Some(_) => StreamDates::default(),
             },
             ..described
         };
@@ -478,6 +482,14 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     Ok(())
 }
 
+/// What to call a track in messages.
+fn label(track: &TrackJob) -> String {
+    match &track.file {
+        Some(file) => file.display().to_string(),
+        None => format!("Track {}", track.index),
+    }
+}
+
 /// The files with HDR metadata for av1enc.
 const RPU_FILE: &str = "rpu.bin";
 const HDR10_PLUS_FILE: &str = "hdr10plus.json";
@@ -511,7 +523,7 @@ fn fit_hdr(
     workshop: &Workshop,
     control: &Control,
 ) -> Result<Fitted, String> {
-    let transfer = facts.color().transfer;
+    let transfer = facts.colors.color().transfer;
     let fitted = dynamic.fit(facts.width, facts.height, facts.frames, transfer)?;
     if encoder == Encoder::Av1 {
         if let Some(file) = fitted.rpu_file() {
@@ -591,58 +603,7 @@ struct Facts {
     colors: Colors,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct Colors {
-    primaries: Option<u8>,
-    transfer: Option<u8>,
-    matrix: Option<u8>,
-    range: Option<u8>,
-    chroma: Option<u8>,
-    mastering_x: Option<Vec<f64>>,
-    mastering_y: Option<Vec<f64>>,
-    white_x: Option<f64>,
-    white_y: Option<f64>,
-    min_luminance: Option<f64>,
-    max_luminance: Option<f64>,
-    max_light: Option<u64>,
-    average_light: Option<u64>,
-    aspect_x: Option<u32>,
-    aspect_y: Option<u32>,
-}
-
 impl Facts {
-    fn color(&self) -> Color {
-        let colors = &self.colors;
-        Color {
-            primaries: colors.primaries.unwrap_or(2),
-            transfer: colors.transfer.unwrap_or(2),
-            matrix: colors.matrix.unwrap_or(2),
-            full_range: colors.range.map(|range| range == 1),
-        }
-    }
-
-    fn mastering(&self) -> Option<Mastering> {
-        let colors = &self.colors;
-        let primaries = colors
-            .mastering_x
-            .as_deref()
-            .zip(colors.mastering_y.as_deref());
-        let primaries = primaries.and_then(|(x, y)| match (x, y) {
-            (&[rx, gx, bx], &[ry, gy, by]) => Some([(rx, ry), (gx, gy), (bx, by)]),
-            _ => None,
-        });
-        let luminance = colors.min_luminance.zip(colors.max_luminance);
-        let content_light = colors.max_light.zip(colors.average_light);
-        let is_known = primaries.is_some() || luminance.is_some() || content_light.is_some();
-        is_known.then(|| Mastering {
-            primaries,
-            white_point: colors.white_x.zip(colors.white_y),
-            luminance,
-            content_light,
-        })
-    }
-
     fn look(&self, bits: u32, is_constant: bool) -> VideoLook {
         let aspect = self.colors.aspect_x.zip(self.colors.aspect_y);
         VideoLook {
@@ -652,7 +613,7 @@ impl Facts {
             rotation: 0,
             frame_rate: is_constant.then_some(self.fps),
             bits,
-            color: self.color(),
+            color: self.colors.color(),
             chroma_place: match self.colors.chroma {
                 Some(0) => Some((1, 2)),
                 Some(1) => Some((2, 2)),
@@ -660,114 +621,9 @@ impl Facts {
                 Some(3) => Some((2, 1)),
                 _ => None,
             },
-            mastering: self.mastering(),
+            mastering: self.colors.mastering(),
             dolby_vision: None,
         }
-    }
-
-    /// Options that tell the encoder about the colors, unless there are some.
-    fn options(&self, encoder: Encoder, given: &[String]) -> Vec<String> {
-        let color = self.color();
-        let primaries = match color.primaries {
-            1 => "bt709",
-            4 => "bt470m",
-            5 => "bt470bg",
-            6 => "smpte170m",
-            7 => "smpte240m",
-            8 => "film",
-            9 => "bt2020",
-            11 => "smpte431",
-            12 => "smpte432",
-            _ => "",
-        };
-        let transfer = match color.transfer {
-            1 => "bt709",
-            4 => "bt470m",
-            5 => "bt470bg",
-            6 => "smpte170m",
-            7 => "smpte240m",
-            8 => "linear",
-            13 => "iec61966-2-1",
-            14 => "bt2020-10",
-            15 => "bt2020-12",
-            16 => "smpte2084",
-            18 => "arib-std-b67",
-            _ => "",
-        };
-        let matrix = match color.matrix {
-            1 => "bt709",
-            5 => "bt470bg",
-            6 => "smpte170m",
-            7 => "smpte240m",
-            9 => "bt2020nc",
-            10 => "bt2020c",
-            _ => "",
-        };
-        let range = match (color.full_range, encoder) {
-            (Some(true), Encoder::X264) => "pc",
-            (Some(true), _) => "full",
-            _ => "",
-        };
-        let chroma = match (self.colors.chroma, encoder) {
-            (Some(0), Encoder::Av1) => "left",
-            (Some(2), Encoder::Av1) => "topleft",
-            // The others take this for what is usual.
-            _ => "",
-        };
-        let (mut display, mut light) = (String::new(), String::new());
-        if let Some(mastering) = self.mastering() {
-            if let (Some([red, green, blue]), Some(white), Some((low, high))) = (
-                mastering.primaries,
-                mastering.white_point,
-                mastering.luminance,
-            ) {
-                let point = |(x, y): (f64, f64)| {
-                    format!("({},{})", (x * 50000.0).round(), (y * 50000.0).round())
-                };
-                display = format!(
-                    "G{}B{}R{}WP{}L({},{})",
-                    point(green),
-                    point(blue),
-                    point(red),
-                    point(white),
-                    (high * 10000.0).round(),
-                    (low * 10000.0).round()
-                );
-            }
-            if let Some((pixel, average)) = mastering.content_light {
-                light = format!("{pixel},{average}");
-            }
-        }
-        let names = match encoder {
-            Encoder::Av1 => ["--primaries", "--matrix", "--master-display", "--max-cll"],
-            Encoder::X264 => [
-                "--colorprim",
-                "--colormatrix",
-                "--mastering-display",
-                "--cll",
-            ],
-            Encoder::X265 => [
-                "--colorprim",
-                "--colormatrix",
-                "--master-display",
-                "--max-cll",
-            ],
-        };
-        let options = [
-            (names[0], primaries),
-            ("--transfer", transfer),
-            (names[1], matrix),
-            ("--range", range),
-            ("--chroma", chroma),
-            (names[2], &display),
-            (names[3], &light),
-        ];
-        let missing = options.into_iter().filter(|(name, value)| {
-            !value.is_empty() && !given.iter().any(|option| option == name)
-        });
-        missing
-            .flat_map(|(name, value)| [name.to_owned(), value.to_owned()])
-            .collect()
     }
 }
 
@@ -856,14 +712,15 @@ fn encode(
             });
         };
         let found = read(&workshop.path("facts.json"))?;
-        let found: Facts = serde_json::from_slice(&found).map_err(text)?;
+        let mut found: Facts = serde_json::from_slice(&found).map_err(text)?;
+        found.colors.heed(options);
 
         if let Some(dynamic) = dynamic.filter(|_| number == 0) {
             fitted = fit_hdr(dynamic, job.encoder, &found, workshop, control)?;
         }
         let factor = factor(found.frames, kept);
         let mut options = options.clone();
-        options.extend(found.options(job.encoder, &options));
+        options.extend(found.colors.missing(job.encoder, &options));
         for (name, file) in [
             ("--dolby-vision", RPU_FILE),
             ("--hdr10plus", HDR10_PLUS_FILE),
@@ -941,7 +798,12 @@ fn encode(
                     if let Some(speed) = clock.speed_if_due() {
                         let size =
                             fs::metadata(workshop.path(output)).map_or(0, |facts| facts.len());
-                        let is_bt709 = found.color().guess(format.width, format.height).matrix != 6;
+                        let is_bt709 = found
+                            .colors
+                            .color()
+                            .guess(format.width, format.height)
+                            .matrix
+                            != 6;
                         let (width, height, pixels) = format.thumbnail(&frame, 960, is_bt709);
                         control.show(Picture {
                             width,
@@ -1225,35 +1087,6 @@ mod tests {
         assert!(av1_settings(&options, 10).starts_with("rc=2pass / bitrate=1500 / speed=2 / "));
         let options = ["--zones", "0,99,q=60/200,299,b=1.5"].map(str::to_owned);
         assert!(av1_settings(&options, 10).ends_with(" / zones=0,99,q=60/200,299,b=1.5"));
-    }
-
-    #[test]
-    fn tells_encoders_about_colors() {
-        let colors = Colors {
-            primaries: Some(9),
-            transfer: Some(16),
-            matrix: Some(9),
-            chroma: Some(2),
-            max_light: Some(1000),
-            average_light: Some(400),
-            ..Colors::default()
-        };
-        let facts = Facts {
-            width: 1920,
-            height: 1080,
-            frames: 1,
-            fps: (24, 1),
-            colors,
-        };
-        let options = |encoder, given: &[String]| facts.options(encoder, given).join(" ");
-        assert_eq!(
-            options(Encoder::Av1, &["--transfer".into(), "hlg".into()]),
-            "--primaries bt2020 --matrix bt2020nc --chroma topleft --max-cll 1000,400"
-        );
-        assert_eq!(
-            options(Encoder::X264, &[]),
-            "--colorprim bt2020 --transfer smpte2084 --colormatrix bt2020nc --cll 1000,400"
-        );
     }
 
     #[test]

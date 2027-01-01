@@ -1,5 +1,5 @@
 /* What comes back after an update: the open files with all that was set for them. */
-import type { EncoderId, FileInfo } from './api.ts';
+import type { EncoderId, FileInfo, TrackInfo } from './api.ts';
 import { type Container, type Track, trackKey } from './container.ts';
 import type { Values, Zone } from './encoders.ts';
 import type { Crop } from './filters.ts';
@@ -18,8 +18,9 @@ export interface SavedProject {
   zones: Zone[];
   /** The settings of each track, by its key. */
   tracks: [string, Track][];
-  /** The files that tracks were added from. */
+  /** The files that subtitles were added from, and those with sound. */
   added: string[];
+  addedSound?: string[];
   container: Container;
   hdr: Hdr;
   target: string;
@@ -34,9 +35,9 @@ export interface Session {
   current: string | null;
 }
 
-/** The files that were added to a video, each once. */
-export const addedFiles = (file: FileInfo): string[] => [
-  ...new Set(file.tracks.flatMap((track) => track.file ?? [])),
+/** The files that were added to a video for one kind of track, each once. */
+export const addedFiles = (file: FileInfo, kind: TrackInfo['kind']): string[] => [
+  ...new Set(file.tracks.flatMap((track) => (track.kind === kind && track.file) || [])),
 ];
 
 /** Gives tracks their settings back. An added one without any had been removed. */

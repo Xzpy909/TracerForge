@@ -1,14 +1,17 @@
 //! Describes a file for the window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tracerforge_media::{
-    Chapter, Codec, Index, Source, SourceError, Stream, StreamKind, date_text, obstacle, profile,
+    Chapter, Codec, Index, Seeker, Source, SourceError, Stream, StreamKind, date_text, name_sound,
+    obstacle, profile,
 };
 
+use crate::colors::{ColorOptions, Colors};
 use crate::hdr::{self, HdrInfo};
 use crate::mux::mp4_codec;
+use crate::subtitles::from_name;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,14 +45,16 @@ pub struct VideoInfo {
     pub is_hdr: bool,
     /// What it says about each of its pictures.
     pub hdr: HdrInfo,
+    /// What the encoders are told about its colors.
+    pub colors: ColorOptions,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInfo {
-    /// Its place in the video file, or in the file with subtitles.
+    /// Its place in the video file, or in its own file.
     pub index: usize,
-    /// The file with subtitles that it is from.
+    /// The file that it is from, if it was added to the video.
     pub file: Option<String>,
     /// `audio` or `subtitle`
     pub kind: &'static str,
@@ -64,6 +69,10 @@ pub struct TrackInfo {
     /// How much is in it, if that is known.
     pub bytes: Option<u64>,
     pub packets: Option<u64>,
+    /// What the file says about its purpose, such as "SDH".
+    pub marks: Vec<&'static str>,
+    /// How much later to play it, in milliseconds.
+    pub delay: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -104,6 +113,7 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
     let video = main_video(&source)?;
     let details = source.details().map_err(text)?;
     let origin = origin(&mut source).map_err(text)?;
+    let mastering = source.mastering(&video).map_err(text)?;
     let index = Index::open(path, &mut source, video.index, progress).map_err(text)?;
     if index.is_empty() {
         return Err("The video has no pictures.".into());
@@ -114,6 +124,8 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
         .ok_or("The file does not describe its video.")?;
     let last = index.len() - 1;
     let duration = index.time(last) + index.duration(last) - index.time(0);
+    // The index has gone through the file, so the names come last.
+    name_sound(&mut source).map_err(text)?;
     let tracks = source.streams().iter().filter_map(|stream| {
         let amount = index.amount(stream.index);
         Some(TrackInfo {
@@ -141,8 +153,17 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             name: attachment.name,
             size: attachment.size,
         });
+    // The video itself often knows more about its colors than the file.
+    let first = Source::open(path).ok().and_then(|source| {
+        let mut seeker = Seeker::new(source, video.index, index.clone()).ok()?;
+        seeker.picture(0).ok()
+    });
+    let color = first
+        .as_ref()
+        .map_or(format.color, |picture| picture.color.or(format.color));
+    let colors = Colors::of(color, first.as_deref(), mastering.as_ref());
     let hdr = match Source::open(path) {
-        Ok(source) => hdr::look(source, &video, &index),
+        Ok(source) => hdr::look(source, &video, color.transfer),
         Err(_) => HdrInfo::default(),
     };
     let codec = match profile(&video) {
@@ -166,8 +187,9 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             fps: index.frame_rate(),
             is_constant: index.is_constant(),
             duration: duration as f64 / 1e9,
-            is_hdr: matches!(format.color.transfer, 16 | 18),
+            is_hdr: matches!(color.transfer, 16 | 18),
             hdr,
+            colors: colors.all_options(),
         },
         tracks: tracks.collect(),
         chapters: chapters.collect(),
@@ -179,6 +201,47 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
         origin,
         attachments: attachments.collect(),
     })
+}
+
+/// Describes the sound in a file, to add it to a video.
+pub fn describe_sound(path: &Path) -> Result<Vec<TrackInfo>, String> {
+    let text = |error: SourceError| error.to_string();
+    let mut source = Source::open(path).map_err(text)?;
+    name_sound(&mut source).map_err(text)?;
+    let (name, delay) = delay_in_name(path);
+    let (language, _) = from_name(&name);
+    let tracks = source.streams().iter().filter_map(track);
+    let tracks = tracks.filter(|track| track.kind == "audio");
+    let mut tracks: Vec<TrackInfo> = tracks
+        .map(|track| TrackInfo {
+            file: Some(path.to_string_lossy().into_owned()),
+            language: track.language.or_else(|| language.clone()),
+            // The video has its own.
+            is_default: false,
+            delay,
+            ..track
+        })
+        .collect();
+    if tracks.is_empty() {
+        return Err("There is no sound in this file.".into());
+    }
+    // With something else in the file, nobody knows how much is sound.
+    if let ([track], 1) = (&mut tracks[..], source.streams().len()) {
+        track.bytes = std::fs::metadata(path).ok().map(|about| about.len());
+    }
+    Ok(tracks)
+}
+
+/// Programs that take sound out of a video write into the name how much later it
+/// starts: "Whiplash DELAY -21ms.ac3". Gives the name without that, and the delay.
+fn delay_in_name(path: &Path) -> (PathBuf, i64) {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let found = stem.to_ascii_lowercase().rfind("delay").and_then(|place| {
+        let (number, _) = stem[place + 5..].split_once("ms")?;
+        let name = stem[..place].trim_end().to_owned() + ".";
+        Some((name.into(), number.trim().parse().ok()?))
+    });
+    found.unwrap_or_else(|| (path.to_owned(), 0))
 }
 
 fn origin(source: &mut Source) -> Result<Vec<(String, String)>, SourceError> {
@@ -222,5 +285,36 @@ fn track(stream: &Stream) -> Option<TrackInfo> {
         fits_mp4: id.is_some_and(|id| mp4_codec(id).is_some()),
         bytes: None,
         packets: None,
+        marks: [
+            (stream.is_for_deaf, "SDH"),
+            (stream.is_commentary, "Commentary"),
+        ]
+        .into_iter()
+        .filter_map(|(is_set, mark)| is_set.then_some(mark))
+        .collect(),
+        delay: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_delay_in_a_name() {
+        let of = |name: &str| {
+            let (name, delay) = delay_in_name(Path::new(name));
+            (from_name(&name).0, delay)
+        };
+        assert_eq!(
+            of("Whiplash.eng DELAY -21ms.ac3"),
+            (Some("eng".into()), -21)
+        );
+        assert_eq!(
+            of("Moonforge_hu_DELAY 104 ms.dts"),
+            (Some("hun".into()), 104)
+        );
+        assert_eq!(of("The delay of ms Calypso.flac"), (None, 0));
+        assert_eq!(of("Calypso.ces.flac"), (Some("ces".into()), 0));
+    }
 }

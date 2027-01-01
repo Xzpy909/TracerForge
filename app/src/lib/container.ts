@@ -1,5 +1,6 @@
 /* The settings of the finished file. */
 import type { FileInfo, Job, TrackInfo } from './api.ts';
+import { baseName } from './format.ts';
 
 export type Action = 'Copy' | 'Opus' | 'FLAC' | 'ASS';
 
@@ -113,6 +114,29 @@ export function keepLanguages(file: FileInfo, tracks: Track[], languages: Langua
 /** Tells tracks apart, also those of added files. */
 export const trackKey = ({ file, index }: TrackInfo) => `${index} ${file ?? ''}`;
 
+/** What tells a track from others: its format, what it is for, and how much data
+    it has. Names can say anything, so they only help with subtitles that would
+    look the same without them. */
+export function trackNotes(file: FileInfo, place: number): string[] {
+  const notes = (info: TrackInfo): string[] => {
+    const { kind, bytes, marks, isForced } = info;
+    const rate = kind === 'audio' && !info.file && bytes ? bytes / 125 / file.video.duration : 0;
+    return [
+      info.codec,
+      ...(rate > 0 && Number.isFinite(rate) ? [`${Math.round(rate)} kb/s`] : []),
+      ...marks,
+      ...(isForced ? ['Forced'] : []),
+    ];
+  };
+  const info = file.tracks[place];
+  const own = notes(info);
+  if (info.file) return [...own, baseName(info.file)];
+  const key = (other: TrackInfo) => [other.kind, other.language, ...notes(other)].join();
+  const isSame = (other: TrackInfo) => other !== info && !other.file && key(other) === key(info);
+  const needsName = info.kind === 'subtitle' && file.tracks.some(isSame);
+  return needsName && info.name ? [...own, info.name] : own;
+}
+
 /** VobSub subtitles are two files. Leaves out the second of each pair. */
 export function withoutPairs(paths: string[]): string[] {
   const all = paths.map((path) => path.toLowerCase());
@@ -145,7 +169,7 @@ export function newTrack(info: TrackInfo): Track {
     language: info.language ?? 'und',
     isDefault: info.isDefault,
     isForced: info.isForced,
-    delay: 0,
+    delay: info.delay,
   };
 }
 
@@ -191,6 +215,7 @@ export function containerJob(
       {
         index: file.tracks[place].index,
         file: file.tracks[place].file,
+        isSound: file.tracks[place].kind === 'audio',
         action: track.action.toLowerCase() as Job['tracks'][number]['action'],
         kbps: track.kbps,
         name: track.name || null,
