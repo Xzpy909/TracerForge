@@ -1,5 +1,6 @@
 /* A file with all that is to be done with it. */
 import type { Bars, EncoderId, Fields, FileInfo, Job, TrackInfo } from './api.ts';
+import { sizeOfFile } from './api.ts';
 import {
   type Container,
   type Track,
@@ -23,6 +24,7 @@ import {
 } from './filters.ts';
 import { type Hdr, hdrJob, hdrRows } from './hdr.ts';
 import type { FilterChoice, Template } from './presets.ts';
+import { restOf } from './size.ts';
 import { type SavedProject, addedFiles, restoreTracks } from './session.ts';
 
 /** Some frames in a row. Those of cuts stay in the video, zones have their own
@@ -63,6 +65,8 @@ export class Project {
   zones = $state<Part[]>([]);
   tracks = $state<Track[]>([]);
   container = $state<Container>(newContainer());
+  /** Bytes of the attached files, by their paths. */
+  addedSizes = $state.raw<Record<string, number>>({});
   /** Which HDR metadata to keep, if there is any. */
   hdr = $state<Hdr>({ dolbyVision: true, hdr10Plus: true });
   /** The path of the finished file, without its extension. */
@@ -107,6 +111,7 @@ export class Project {
     this.zones = saved.zones.map((part) => ({ ...part, id: newId() }));
     Object.assign(this, restoreTracks(this.file, this.tracks, saved.tracks));
     this.goto(saved.frame);
+    void this.measureAdded();
   }
 
   /** Adds tracks from other files, unless they are there already. */
@@ -176,14 +181,20 @@ export class Project {
     return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
   });
 
-  /** Kilobits per second of the sound, or null if that is only known at the end. */
-  soundRate = $derived.by(() => {
-    const sounds = this.tracks.filter(
-      ({ isKept }, place) => isKept && this.file.tracks[place].kind === 'audio',
-    );
-    if (sounds.some(({ action }) => action !== 'Opus')) return null;
-    return sounds.reduce((sum, { kbps }) => sum + kbps, 0);
+  /** What the finished file has in it besides the video. */
+  rest = $derived.by(() => {
+    const length = { kept: this.kept, frames: this.file.video.frames, fps: this.fps, factor: this.factor };
+    return restOf(this.file, this.tracks, this.container, this.addedSizes, length);
   });
+
+  /** Asks for the sizes of attached files that are not known yet. */
+  async measureAdded() {
+    const unknown = this.container.added.filter((path) => !(path in this.addedSizes));
+    const sizes = await Promise.all(
+      unknown.map(async (path) => [path, (await sizeOfFile(path)) ?? 0] as const),
+    );
+    this.addedSizes = { ...this.addedSizes, ...Object.fromEntries(sizes) };
+  }
 
   isUsing(category: Category): boolean {
     return this.filters.some((filter) => filter.isOn && kindOf(filter).category === category);

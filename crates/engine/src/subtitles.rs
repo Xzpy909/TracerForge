@@ -112,6 +112,16 @@ pub fn describe(path: &Path) -> Result<Vec<TrackInfo>, String> {
     };
     let (language, is_forced) = from_name(path);
     let tracks = open(path, picture)?;
+    // VobSub has its pictures in a second file.
+    let files = [path.to_owned(), path.with_extension("sub")];
+    let is_pair = path
+        .extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case("idx"));
+    let files = files.iter().take(1 + usize::from(is_pair));
+    let bytes: u64 = files
+        .filter_map(|file| Some(std::fs::metadata(file).ok()?.len()))
+        .sum();
+    let bytes = bytes / tracks.len().max(1) as u64;
     let tracks = tracks.into_iter().enumerate();
     Ok(tracks
         .map(|(index, track)| {
@@ -136,6 +146,8 @@ pub fn describe(path: &Path) -> Result<Vec<TrackInfo>, String> {
             can_copy: stays,
             can_convert: !stays,
             fits_mp4: false,
+            bytes: Some(bytes),
+            packets: None,
         })
         .collect())
 }
