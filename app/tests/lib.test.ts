@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileInfo, TrackInfo } from '../src/lib/api.ts';
+import { type Pair, colorNote, colorOptions, missing } from '../src/lib/colors.ts';
 import {
   actions,
   containerJob,
@@ -325,4 +326,30 @@ test('knows how much there is besides the video', () => {
   assert.deepEqual(rest(), { bytes: 8000, isComplete: false });
   file.tracks[0].codec = 'PCM 2.0';
   assert.deepEqual(rest(), { bytes: 8000 + 2400 + 800, isComplete: true });
+});
+
+test('tells encoders about the colors of the source', () => {
+  const av1: Pair[] = [
+    ['--primaries', 'bt2020'],
+    ['--transfer', 'pq'],
+    ['--matrix', 'bt2020nc'],
+    ['--chroma', 'topleft'],
+    ['--max-cll', '1000,400'],
+  ];
+  const file = { video: { colors: { av1, x264: [], x265: [] } } } as unknown as FileInfo;
+  const source = colorOptions(file, 'av1', false);
+  assert.equal(colorNote(source, 'av1', {}), 'BT.2020, PQ');
+  assert.equal(colorNote([['--range', 'full']], 'av1', {}), '');
+
+  const values = withValue('av1', {}, findOption('av1', 'transfer'), 3);
+  assert.equal(colorNote(source, 'av1', values), 'BT.2020, HLG');
+  const [options] = passes('av1', values);
+  assert.deepEqual(options.slice(-2), ['--transfer', 'hlg']);
+  assert.deepEqual(missing(source, options), av1.filter(([name]) => name !== '--transfer'));
+
+  // Tone mapping leaves nothing of them.
+  assert.equal(
+    colorOptions(file, 'av1', true).flat().join(' '),
+    '--primaries bt709 --transfer bt709 --matrix bt709 --chroma left',
+  );
 });

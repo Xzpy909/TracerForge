@@ -34,7 +34,7 @@ type Kind = keyof typeof KINDS;
 
 export type EntryList = 'profiles' | 'filterPresets' | 'templates';
 export type Dialog =
-  | { name: 'options'; onlyChanged: boolean }
+  | { name: 'options'; onlyChanged: boolean; category?: string }
   | { name: 'container' }
   | { name: 'script' }
   | { name: 'programs' }

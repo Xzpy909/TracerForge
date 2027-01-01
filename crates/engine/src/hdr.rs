@@ -13,7 +13,7 @@ use hdr10plus::metadata::Hdr10PlusMetadata;
 use hdr10plus::metadata_json::generate_json;
 use serde::Serialize;
 use tracerforge_media::units::{hevc_length, nals, obus, sei_messages};
-use tracerforge_media::{Codec, Index, Seeker, Source, Stream};
+use tracerforge_media::{Codec, Index, Source, Stream};
 use tracerforge_shared::job::HdrJob;
 
 use crate::coded::Extra;
@@ -195,8 +195,8 @@ fn without_end(data: &[u8]) -> &[u8] {
     }
 }
 
-/// Looks at the start of a video.
-pub fn look(mut source: Source, stream: &Stream, index: &Index) -> HdrInfo {
+/// Looks at the start of a video with this transfer.
+pub fn look(mut source: Source, stream: &Stream, transfer: u8) -> HdrInfo {
     const PACKETS: usize = 8;
     let mut info = HdrInfo::default();
     let Some(finder) = Finder::new(stream) else {
@@ -218,14 +218,6 @@ pub fn look(mut source: Source, stream: &Stream, index: &Index) -> HdrInfo {
     let Some(rpu) = rpu else {
         return info;
     };
-    let mut transfer = stream.video.as_ref().map_or(UNKNOWN, |v| v.color.transfer);
-    if transfer == UNKNOWN && rpu.dovi_profile == 8 {
-        // The file does not tell, but the video itself may.
-        let first = Seeker::new(source, stream.index, index.clone());
-        if let Ok(picture) = first.and_then(|mut seeker| seeker.picture(0)) {
-            transfer = picture.color.transfer;
-        }
-    }
     let result = Dolby::of(&rpu, transfer).map(Dolby::name);
     let profile = match (rpu.dovi_profile, &rpu.el_type, result) {
         (7, Some(DoviELType::FEL), _) => "7 FEL".into(),

@@ -27,6 +27,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
   file.
 - Zones on the timeline give parts of an AV1 video a better or worse quality.
 - Encodes AV1 with a constant quality, or in two passes for a bitrate or a file size.
+- Tells the encoder about the colors of the source, such as BT.2020 and PQ, and shows that in the
+  command line. For AV1, each of them can be changed.
 - Keeps the Dolby Vision and HDR10+ metadata of HEVC and AV1 videos, matched to
   the frames, the cropping and the new size. Profile 7 becomes 8.1.
 - Can keep the metadata of the source, such as dates, the place and the device.
