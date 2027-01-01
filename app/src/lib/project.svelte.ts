@@ -1,6 +1,7 @@
 /* A file with all that is to be done with it. */
 import type { Bars, EncoderId, Fields, FileInfo, Job, TrackInfo } from './api.ts';
 import { sizeOfFile } from './api.ts';
+import { colorOptions, missing } from './colors.ts';
 import {
   type Container,
   type Track,
@@ -46,7 +47,7 @@ export const toChoices = (filters: Filter[]): FilterChoice[] =>
 
 export class Project {
   readonly id = newId();
-  /** The video file. Subtitles that were added are among its tracks. */
+  /** The video file. Tracks that were added from other files are among its own. */
   file = $state.raw() as FileInfo;
   thumbnail = $state('');
   frame = $state(0);
@@ -98,8 +99,10 @@ export class Project {
     const { crop, cuts, zones, container, hdr } = this;
     const others = $state.snapshot({ crop, cuts, zones, container, hdr, tracks });
     const filters = toChoices(this.filters);
-    const added = addedFiles(file);
-    return { path: file.path, frame, encoder, values, profile, target, filters, added, ...others };
+    const added = addedFiles(file, 'subtitle');
+    const addedSound = addedFiles(file, 'audio');
+    const plain = { path: file.path, frame, encoder, values, profile, target, filters };
+    return { ...plain, added, addedSound, ...others };
   }
 
   /** Goes back to what was set before. The tracks of added files have to be there. */
@@ -179,6 +182,20 @@ export class Project {
   passes = $derived.by(() => {
     const zones = this.encoder === 'av1' ? zoneOptions(this.zones, this.#parts.keep, this.factor) : [];
     return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
+  });
+
+  /** What the encoder is told about the colors, unless the values have it. */
+  colors = $derived.by(() => colorOptions(this.file, this.encoder, this.isUsing('Color')));
+
+  /** What each pass gets on top of that when the job runs. */
+  automatic = $derived.by(() => {
+    const files: [string, string][] = [];
+    if (this.encoder === 'av1') {
+      const { dolbyVision, hdr10Plus } = hdrJob(this.hdrRows, this.hdr, this.crop);
+      if (dolbyVision) files.push(['--dolby-vision', 'rpu.bin']);
+      if (hdr10Plus) files.push(['--hdr10plus', 'hdr10plus.json']);
+    }
+    return this.passes.map((options) => [...missing(this.colors, options), ...files]);
   });
 
   /** What the finished file has in it besides the video. */

@@ -1,7 +1,9 @@
 //! Files and decoders, with one shape for all tracers.
 
 mod audio;
+mod bare;
 mod details;
+mod extras;
 pub mod headers;
 mod index;
 mod mix;
@@ -15,6 +17,7 @@ mod video;
 
 pub use audio::{AudioDecoder, Sound};
 pub use details::{Attachment, Chapter, Details, Mastering, Tag};
+pub use extras::name_sound;
 pub use index::{Entry, Index, Scan, Seeker};
 pub use mix::{Mixer, Resampler, Speaker};
 pub use origin::{Dates, Fact, Movie, Origin, StreamDates, boxes, date_text, mp4_date, read_movie};
@@ -47,6 +50,9 @@ pub struct Stream {
     pub is_default: bool,
     /// Whether these are subtitles to show even if nobody asks for any.
     pub is_forced: bool,
+    /// Whether subtitles also tell what is heard besides speech.
+    pub is_for_deaf: bool,
+    pub is_commentary: bool,
     /// The name of the codec in MKV files, if the stream is from one.
     pub codec_id: Option<String>,
     /// How much of the start of the decoded sound is not meant to be heard, in
@@ -75,6 +81,8 @@ impl Stream {
             title: None,
             is_default: false,
             is_forced: false,
+            is_for_deaf: false,
+            is_commentary: false,
             codec_id: None,
             delay: 0,
             pre_roll: 0,

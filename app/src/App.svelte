@@ -178,7 +178,7 @@
   <EntriesDialog list={app.dialog.list} />
 {:else if app.dialog && project}
   {#if app.dialog.name === 'options'}
-    <OptionsDialog {project} startsWithChanged={app.dialog.onlyChanged} />
+    <OptionsDialog {project} startsWithChanged={app.dialog.onlyChanged} category={app.dialog.category} />
   {:else if app.dialog.name === 'container'}
     <ContainerDialog {project} />
   {:else if app.dialog.name === 'script'}

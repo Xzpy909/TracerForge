@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte.ts';
+  import { colorNote } from '../lib/colors.ts';
   import {
     ENCODER_NAMES,
     allOptions,
@@ -44,6 +45,13 @@
           valueOf(project.encoder, profile.values, option),
       ),
   );
+
+  const color = $derived.by(() => {
+    const note = colorNote(project.colors, project.encoder, project.values);
+    // Its colors have no number that could be told.
+    const isOwn = project.file.video.hdr.dolbyVision?.profile === '5';
+    return note || (isOwn ? 'Those of Dolby Vision' : 'Not in the file');
+  });
 
   const bitrate = $derived(options.find(({ key }) => key === 'bitrate'));
   const seconds = $derived(project.kept / project.fps);
@@ -117,6 +125,18 @@
       </div>
     {/if}
   {/each}
+  {#if project.encoder === 'av1'}
+    <div class="row">
+      <span class="label">Color</span>
+      <button
+        class="link cut color"
+        title="What the video says about its colors"
+        onclick={() => (app.dialog = { name: 'options', onlyChanged: false, category: 'Color' })}
+      >
+        {color}
+      </button>
+    </div>
+  {/if}
   {#each project.hdrRows as { kind, label, note, canKeep } (kind)}
     <label class="row">
       <span class="label">{label}</span>
@@ -163,6 +183,11 @@
     grid-template-columns: minmax(0, 1fr) 62px;
     align-items: center;
     gap: 10px;
+  }
+
+  .color {
+    justify-self: end;
+    max-width: 100%;
   }
 
   .keep {

@@ -38,10 +38,21 @@ interface Encoder {
   tunes: Record<string, Values>;
 }
 
+/** A choice that comes from the source unless the user picks another one. */
+const automatic = (key: string, label: string, option: string, choices: [string, string][]): Option => ({
+  key,
+  type: 'choice',
+  label,
+  option,
+  choices: ['Automatic', ...choices.map(([name]) => name)],
+  values: ['', ...choices.map(([, value]) => value)],
+  initial: 0,
+});
+
 const AV1: Encoder = {
   categories: [
     {
-      name: 'Settings',
+      name: 'Picture',
       options: [
         { key: 'mode', type: 'choice', label: 'Mode', option: '', choices: ['Quality', 'Two Pass'], initial: 0 },
         {
@@ -80,6 +91,62 @@ const AV1: Encoder = {
           choices: ['Automatic', 'On', 'Off'],
           initial: 0,
         },
+      ],
+    },
+    {
+      name: 'Color',
+      options: [
+        automatic('primaries', 'Primaries', '--primaries', [
+          ['BT.709', 'bt709'],
+          ['BT.2020', 'bt2020'],
+          ['Display P3', 'smpte432'],
+          ['DCI-P3', 'smpte431'],
+          ['BT.601 NTSC', 'smpte170m'],
+          ['BT.601 PAL', 'bt470bg'],
+          ['BT.470 M', 'bt470m'],
+          ['SMPTE 240M', 'smpte240m'],
+          ['Film', 'film'],
+          ['XYZ', 'smpte428'],
+          ['EBU 3213', 'ebu3213'],
+          ['Unknown', 'unknown'],
+        ]),
+        automatic('transfer', 'Transfer', '--transfer', [
+          ['BT.709', 'bt709'],
+          ['PQ', 'pq'],
+          ['HLG', 'hlg'],
+          ['sRGB', 'srgb'],
+          ['BT.2020, 10 bits', 'bt2020-10'],
+          ['BT.2020, 12 bits', 'bt2020-12'],
+          ['BT.601', 'smpte170m'],
+          ['Gamma 2.2', 'gamma22'],
+          ['Gamma 2.8', 'gamma28'],
+          ['SMPTE 240M', 'smpte240m'],
+          ['Linear', 'linear'],
+          ['SMPTE 428', 'smpte428'],
+          ['Unknown', 'unknown'],
+        ]),
+        automatic('matrix', 'Matrix', '--matrix', [
+          ['BT.709', 'bt709'],
+          ['BT.2020 NC', 'bt2020nc'],
+          ['BT.2020 C', 'bt2020c'],
+          ['ICtCp', 'ictcp'],
+          ['BT.601 NTSC', 'smpte170m'],
+          ['BT.601 PAL', 'bt470bg'],
+          ['FCC', 'fcc'],
+          ['SMPTE 240M', 'smpte240m'],
+          ['SMPTE 2085', 'smpte2085'],
+          ['YCgCo', 'ycgco'],
+          ['Unknown', 'unknown'],
+        ]),
+        automatic('range', 'Range', '--range', [['Limited', 'limited'], ['Full', 'full']]),
+        automatic('chroma', 'Chroma position', '--chroma', [['Left', 'left'], ['Top left', 'topleft']]),
+      ],
+    },
+    {
+      name: 'HDR metadata',
+      options: [
+        { key: 'display', type: 'text', label: 'Mastering display', option: '--master-display' },
+        { key: 'light', type: 'text', label: 'MaxCLL, MaxFALL', option: '--max-cll' },
       ],
     },
   ],
@@ -182,7 +249,8 @@ export function withValue(
   return String(value) === String(plain) ? others : { ...others, [option.key]: value };
 }
 
-function written(option: Option, value: Value): string {
+/** A value as it is on the command line. */
+export function written(option: Option, value: Value): string {
   if (option.type !== 'choice') return String(value);
   const number = Number(value);
   if (option.values) return option.values[number];

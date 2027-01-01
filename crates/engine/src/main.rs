@@ -19,10 +19,11 @@ fn main() {
     let result = match words[..] {
         ["versions"] => writeln!(io::stdout(), "{}", env!("TRACERS")),
         ["describe", _] => describe(Path::new(&arguments[1])),
-        ["subtitles", _] => describe_subtitles(Path::new(&arguments[1])),
+        ["subtitles", _] => print_tracks(subtitles::describe(Path::new(&arguments[1]))),
+        ["sound", _] => print_tracks(file::describe_sound(Path::new(&arguments[1]))),
         ["run"] => run(),
         _ => {
-            eprintln!("tracers versions | describe FILE | subtitles FILE | run");
+            eprintln!("tracers versions | describe FILE | subtitles FILE | sound FILE | run");
             process::exit(2);
         }
     };
@@ -38,8 +39,8 @@ fn print(reading: &Reading) -> io::Result<()> {
     writeln!(io::stdout(), "{line}")
 }
 
-fn describe_subtitles(path: &Path) -> io::Result<()> {
-    print(&match subtitles::describe(path) {
+fn print_tracks(tracks: Result<Vec<file::TrackInfo>, String>) -> io::Result<()> {
+    print(&match tracks {
         Ok(tracks) => Reading::File(serde_json::to_value(tracks)?),
         Err(error) => Reading::Error(error),
     })

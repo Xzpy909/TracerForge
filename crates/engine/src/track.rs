@@ -18,6 +18,9 @@ pub struct Track {
     pub language: Option<String>,
     pub is_default: bool,
     pub is_forced: bool,
+    /// Whether subtitles also tell what is heard besides speech.
+    pub is_for_deaf: bool,
+    pub is_commentary: bool,
     /// How much of the decoded sound comes before time 0, in nanoseconds.
     pub delay: i64,
     /// How much to decode after a jump before the sound is right.
@@ -38,6 +41,8 @@ impl Track {
             language: None,
             is_default: false,
             is_forced: false,
+            is_for_deaf: false,
+            is_commentary: false,
             delay: 0,
             pre_roll: 0,
             tags: Vec::new(),

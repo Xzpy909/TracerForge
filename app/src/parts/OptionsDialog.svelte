@@ -13,12 +13,17 @@
   import Dialog from './Dialog.svelte';
   import OptionField from './OptionField.svelte';
 
-  let { project, startsWithChanged }: { project: Project; startsWithChanged: boolean } = $props();
+  let {
+    project,
+    startsWithChanged,
+    category,
+  }: { project: Project; startsWithChanged: boolean; category?: string } = $props();
 
   let search = $state('');
   // svelte-ignore state_referenced_locally
   let onlyChanged = $state(startsWithChanged);
-  let place = $state(0);
+  // svelte-ignore state_referenced_locally
+  let place = $state(Math.max(0, ENCODERS[project.encoder].categories.findIndex(({ name }) => name === category)));
   let hasCopied = $state(false);
 
   const encoder = $derived(project.encoder);
@@ -34,17 +39,34 @@
 
   const groups = $derived(
     (isSearching ? categories : [categories[place] ?? categories[0]])
-      .map(({ name, options }) => ({ name, options: options.filter(isHit) }))
-      .filter(({ options }) => options.length),
+      .map(({ name, options }) => ({
+        name,
+        options: options.filter(isHit),
+        metadata: name === 'HDR metadata' ? metadata : [],
+      }))
+      .filter(({ options, metadata }) => options.length + metadata.length),
   );
 
-  const command = $derived.by(() => {
-    const program = encoder === 'av1' ? 'av1enc' : encoder;
-    const quote = (word: string) => (/[\s(]/.test(word) ? `"${word}"` : word);
-    return project.passes
-      .map((options) => [program, ...options].map(quote).join(' '))
-      .join('\n');
-  });
+  const quote = (word: string) => (/[\s(]/.test(word) ? `"${word}"` : word);
+  /** For each pass what is set here, and what comes from the source. */
+  const lines = $derived(
+    project.passes.map((options, pass) => ({
+      own: [encoder === 'av1' ? 'av1enc' : encoder, ...options].map(quote).join(' '),
+      automatic: project.automatic[pass].flat().map(quote),
+    })),
+  );
+  const command = $derived(
+    lines.map(({ own, automatic }) => [own, ...automatic].join(' ')).join('\n'),
+  );
+
+  /** What is taken out of the source for av1enc. */
+  const metadata = $derived(
+    encoder !== 'av1' || onlyChanged
+      ? []
+      : project.hdrRows
+          .map((row) => ({ ...row, option: row.kind === 'dolbyVision' ? '--dolby-vision' : '--hdr10plus' }))
+          .filter(({ label, option }) => `${label} ${option}`.toLowerCase().includes(wanted)),
+  );
 
   const count = (options: Option[]) =>
     options.filter((option) => isChanged(encoder, project.values, option)).length;
@@ -75,7 +97,7 @@
       type="text"
       autofocus
       aria-label="Search settings"
-      placeholder="Search {total} settings, for example aq or --psy-rd"
+      placeholder="Search {total} settings, for example {encoder === 'av1' ? 'grain or --transfer' : 'aq or --psy-rd'}"
       bind:value={search}
     />
     <label><input type="checkbox" bind:checked={onlyChanged} />Changed only</label>
@@ -116,6 +138,23 @@
             {/if}
           </div>
         {/each}
+        {#each group.metadata as { kind, label, note, canKeep, option } (kind)}
+          <label class="row">
+            <span>
+              {label}
+              <span class="mono name">{option}</span>
+            </span>
+            <span class="keep">
+              <input
+                type="checkbox"
+                disabled={!canKeep}
+                checked={canKeep && project.hdr[kind]}
+                onchange={(event) => (project.hdr[kind] = event.currentTarget.checked)}
+              />
+              <span class="muted cut">{note}</span>
+            </span>
+          </label>
+        {/each}
       {:else}
         <p class="muted">No setting matches.</p>
       {/each}
@@ -123,15 +162,17 @@
   </div>
   <footer>
     <div>
-      <span class="muted grow">Command line</span>
+      <span class="muted grow">
+        Command line{project.automatic.some((pairs) => pairs.length) ? ', with what comes from the source in grey' : ''}
+      </span>
       <button class="link" onclick={copy}>{hasCopied ? 'Copied' : 'Copy'}</button>
     </div>
-    <pre class="mono selectable">{command}</pre>
+    <pre class="mono selectable">{#each lines as { own, automatic }, pass (pass)}{pass ? '\n' : ''}{own}{#each automatic as word, place (place)}{' '}<span class="muted word">{word}</span>{/each}{/each}</pre>
   </footer>
 </Dialog>
 
 <style>
-  label {
+  label:not(.row) {
     display: flex;
     align-items: center;
     cursor: pointer;
@@ -185,6 +226,13 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 58px;
   }
 
+  .keep {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 10px;
+  }
+
   .changed {
     color: #fff;
   }
@@ -206,6 +254,10 @@
   footer div {
     display: flex;
     margin-bottom: 4px;
+  }
+
+  .word {
+    white-space: nowrap;
   }
 
   pre {

@@ -1,5 +1,5 @@
 //! Reads packets from files, with `mkv-tracer`, `mp4-tracer` and
-//! `video-container-tracer`.
+//! `video-container-tracer`, or from files with nothing but sound.
 
 use std::fmt;
 use std::fs::File;
@@ -13,6 +13,7 @@ use mp4_tracer::{Codec as Mp4Codec, FourCc, TrackKind as Mp4Kind};
 use subtitle_tracer::Format as SubtitleFormat;
 use video_tracer::Codec as OlderVideo;
 
+use crate::bare::BareFile;
 use crate::other::OtherFile;
 use crate::{
     ALWAYS, AudioFormat, Codec, Color, Packet, PcmFormat, SoundCodec, Stream, StreamKind,
@@ -35,6 +36,7 @@ pub(crate) enum Reader {
     Mkv(Box<MkvFile<File>>),
     Mp4(Box<mp4_tracer::Reader<File>>),
     Other(Box<OtherFile>),
+    Bare(Box<BareFile>),
 }
 
 /// A packet without its data.
@@ -105,7 +107,9 @@ impl From<video_container_tracer::Error> for SourceError {
         SourceError {
             tracer: Some("video-container-tracer"),
             what: match error {
-                Error::UnknownFormat => "This is not a video file that can be opened".into(),
+                Error::UnknownFormat => {
+                    "This is not a video or sound file that can be opened".into()
+                }
                 _ => error.to_string(),
             },
             is_final: matches!(error, Error::Io(_) | Error::UnknownFormat),
@@ -132,13 +136,21 @@ impl Source {
         if start.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
             return Ok(Source::open_mkv(path, MkvFile::open(file)?));
         }
-        if let [b'f', b'L', b'a', b'C', ..] | [b'I', b'D', b'3', ..] = &start[..] {
-            return Err(SourceError {
-                tracer: None,
-                what: "Sound files without a container cannot be opened yet".into(),
-                is_final: true,
-            });
-        }
+        let mut file = match BareFile::open(file)? {
+            Ok(file) => {
+                return Ok(Source {
+                    streams: vec![file.stream().clone()],
+                    selected: Vec::new(),
+                    duration: None,
+                    title: None,
+                    reader: Reader::Bare(Box::new(file)),
+                    path: path.to_owned(),
+                    place: None,
+                });
+            }
+            Err(file) => file,
+        };
+        file.seek(SeekFrom::Start(0))?;
         let file = OtherFile::open(file)?;
         Ok(Source {
             streams: file.streams().to_vec(),
@@ -189,6 +201,7 @@ impl Source {
             Reader::Mkv(_) => "mkv-tracer",
             Reader::Mp4(_) => "mp4-tracer",
             Reader::Other(_) => "video-container-tracer",
+            Reader::Bare(ref file) => file.stream().codec.tracer().unwrap_or("none"),
         }
     }
 
@@ -198,6 +211,7 @@ impl Source {
             Reader::Mkv(file) if file.is_webm() => "WebM",
             Reader::Mkv(_) => "MKV",
             Reader::Mp4(_) => "MP4",
+            Reader::Bare(_) => "Sound",
             Reader::Other(file) => file.container(),
         }
     }
@@ -214,6 +228,11 @@ impl Source {
 
     pub fn streams(&self) -> &[Stream] {
         &self.streams
+    }
+
+    /// Gives the codec of a stream a better name.
+    pub(crate) fn rename(&mut self, stream: usize, name: &str) {
+        self.streams[stream].codec_name = name.to_owned();
     }
 
     /// How long the file plays, in nanoseconds, if it tells.
@@ -235,6 +254,8 @@ impl Source {
             }
             Reader::Mp4(file) => file.select(streams),
             Reader::Other(file) => file.select(streams),
+            // It has only one.
+            Reader::Bare(_) => {}
         }
     }
 
@@ -259,6 +280,7 @@ impl Source {
             }
             Reader::Mp4(file) => file.seek(Duration::from_nanos(time.unsigned_abs())),
             Reader::Other(file) => file.seek(time)?,
+            Reader::Bare(file) => file.seek(time)?,
         }
         Ok(())
     }
@@ -339,6 +361,7 @@ impl Source {
                 }))
             }
             Reader::Other(file) => file.next_packet(),
+            Reader::Bare(file) => file.next_packet(),
         }
     }
 }
@@ -420,6 +443,8 @@ fn mkv_stream(index: usize, track: &mkv_tracer::Track) -> Stream {
         title: track.name.clone(),
         is_default: track.is_default && track.is_enabled,
         is_forced: track.is_forced,
+        is_for_deaf: track.is_for_hearing_impaired,
+        is_commentary: track.is_commentary,
         codec_id: Some(track.codec_id.clone()),
         delay: track.codec_delay,
         pre_roll: track.seek_pre_roll,
@@ -675,6 +700,8 @@ fn mp4_stream(index: usize, track: &mp4_tracer::Track) -> Stream {
         title: track.name().map(str::to_owned),
         is_default: track.is_enabled(),
         is_forced: false,
+        is_for_deaf: false,
+        is_commentary: false,
         codec_id: description.and_then(|description| mkv_name(description.codec(), codec)),
         delay: 0,
         pre_roll: 0,

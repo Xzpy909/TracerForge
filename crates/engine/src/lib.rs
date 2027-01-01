@@ -1,6 +1,7 @@
 //! What TracerForge does with the tracers.
 
 pub mod coded;
+pub mod colors;
 pub mod file;
 pub mod hdr;
 pub mod job;

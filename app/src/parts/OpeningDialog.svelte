@@ -71,7 +71,7 @@
       },
       {
         phase: 'hdr',
-        title: 'Look for Dolby Vision and HDR10+',
+        title: 'Look at the colors and for Dolby Vision or HDR10+',
         result: opening.isPast('hdr') ? opening.hdr.join(', ') || 'None' : '',
       },
       {

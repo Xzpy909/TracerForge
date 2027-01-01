@@ -4,7 +4,7 @@
 //! - `tracers describe FILE` prints lines with [`Reading`]. The last one has the
 //!   description or the error.
 //! - `tracers subtitles FILE` does the same for the tracks of a file with
-//!   subtitles.
+//!   subtitles, and `tracers sound FILE` for the sound in a file.
 //! - `tracers run` reads a line with an [`Order`], then lines with `pause`, `resume`
 //!   and `cancel`. If its input ends, it cancels too. It prints lines with [`News`],
 //!   and the pixels of a picture right after the line that announces it.
@@ -115,6 +115,11 @@ pub fn describe(
 /// Describes the tracks of a file with subtitles.
 pub fn describe_subtitles(tools: &Tools, path: &Path) -> Result<Value, String> {
     ask(tools, "subtitles", path, |_| true)
+}
+
+/// Describes the sound in a file.
+pub fn describe_sound(tools: &Tools, path: &Path) -> Result<Value, String> {
+    ask(tools, "sound", path, |_| true)
 }
 
 fn ask(

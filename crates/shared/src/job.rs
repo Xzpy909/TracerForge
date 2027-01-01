@@ -42,11 +42,14 @@ pub enum Encoder {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackJob {
-    /// Its place in the source, or in the file with subtitles.
+    /// Its place in the source, or in its own file.
     pub index: usize,
-    /// The file with subtitles that it is from, if it is not from the source.
+    /// The file that it is from, if it is not from the source.
     #[serde(default)]
     pub file: Option<PathBuf>,
+    /// Whether that file has sound and not subtitles.
+    #[serde(default)]
+    pub is_sound: bool,
     pub action: Action,
     /// Kilobits per second, for Opus.
     #[serde(default)]
