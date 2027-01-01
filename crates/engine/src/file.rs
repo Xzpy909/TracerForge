@@ -1,17 +1,22 @@
 //! Describes a file for the window.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tracerforge_media::{
-    Chapter, Codec, Index, Seeker, Source, SourceError, Stream, StreamKind, date_text, name_sound,
-    obstacle, profile,
+    Chapter, Codec, Details, Index, Seeker, Source, SourceError, Stream, StreamKind, date_text,
+    name_sound, obstacle, profile,
 };
+use tracerforge_shared::opening::{Contents, Known, News, Step};
 
 use crate::colors::{ColorOptions, Colors};
 use crate::hdr::{self, HdrInfo};
 use crate::mux::mp4_codec;
 use crate::subtitles::from_name;
+
+/// How many places of a video to look at.
+const SAMPLES: usize = 16;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +50,8 @@ pub struct VideoInfo {
     pub is_hdr: bool,
     /// What it says about each of its pictures.
     pub hdr: HdrInfo,
+    /// Frames to look at for black bars and interlacing.
+    pub samples: Vec<usize>,
     /// What the encoders are told about its colors.
     pub colors: ColorOptions,
 }
@@ -105,16 +112,24 @@ pub fn main_video(source: &Source) -> Result<Stream, String> {
     }
 }
 
-/// Reads a file. Finding all frames can take a while, so `progress` gets the
-/// part that is done.
-pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, String> {
+/// Reads a file. Finding all frames can take a while, so `tell` gets what happens.
+pub fn describe(path: &Path, mut tell: impl FnMut(News)) -> Result<FileInfo, String> {
     let text = |error: SourceError| error.to_string();
+    tell(News {
+        phase: Some(Step::Contents),
+        size: fs::metadata(path).ok().map(|facts| facts.len()),
+        ..News::default()
+    });
     let mut source = Source::open(path).map_err(text)?;
     let video = main_video(&source)?;
     let details = source.details().map_err(text)?;
     let origin = origin(&mut source).map_err(text)?;
     let mastering = source.mastering(&video).map_err(text)?;
-    let index = Index::open(path, &mut source, video.index, progress).map_err(text)?;
+    tell(News {
+        contents: contents(&source, &video, &details),
+        ..News::default()
+    });
+    let index = find_frames(path, &mut source, video.index, &mut tell).map_err(text)?;
     if index.is_empty() {
         return Err("The video has no pictures.".into());
     }
@@ -153,6 +168,11 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             name: attachment.name,
             size: attachment.size,
         });
+    tell(News {
+        phase: Some(Step::Hdr),
+        frames: Some(index.len()),
+        ..News::default()
+    });
     // The video itself often knows more about its colors than the file.
     let first = Source::open(path).ok().and_then(|source| {
         let mut seeker = Seeker::new(source, video.index, index.clone()).ok()?;
@@ -166,10 +186,10 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
         Ok(source) => hdr::look(source, &video, color.transfer),
         Err(_) => HdrInfo::default(),
     };
-    let codec = match profile(&video) {
-        Some(profile) => format!("{} {profile}", video.codec_name),
-        None => video.codec_name.clone(),
-    };
+    tell(News {
+        hdr: Some(hdr.names()),
+        ..News::default()
+    });
     Ok(FileInfo {
         path: path.to_string_lossy().into_owned(),
         name: path
@@ -180,7 +200,7 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
         title: source.title().map(str::to_owned),
         video: VideoInfo {
             track: video.index,
-            codec,
+            codec: codec(&video),
             width: format.width,
             height: format.height,
             frames: index.len(),
@@ -189,6 +209,7 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
             duration: duration as f64 / 1e9,
             is_hdr: matches!(color.transfer, 16 | 18),
             hdr,
+            samples: index.samples(SAMPLES),
             colors: colors.all_options(),
         },
         tracks: tracks.collect(),
@@ -201,6 +222,72 @@ pub fn describe(path: &Path, progress: impl FnMut(f64)) -> Result<FileInfo, Stri
         origin,
         attachments: attachments.collect(),
     })
+}
+
+fn codec(video: &Stream) -> String {
+    match profile(video) {
+        Some(profile) => format!("{} {profile}", video.codec_name),
+        None => video.codec_name.clone(),
+    }
+}
+
+/// What is known before the frames are.
+fn contents(source: &Source, video: &Stream, details: &Details) -> Option<Contents> {
+    let format = video.video.as_ref()?;
+    let count = |kind| {
+        let streams = source.streams().iter();
+        streams.filter(|stream| stream.kind == kind).count()
+    };
+    let fps = format.frame_duration.filter(|&duration| duration > 0);
+    Some(Contents {
+        container: source.container().into(),
+        codec: codec(video),
+        width: format.width,
+        height: format.height,
+        fps: fps.map(|duration| ((1e12 / duration as f64).round() as u32, 1000)),
+        duration: source.duration().map(|duration| duration as f64 / 1e9),
+        audio: count(StreamKind::Audio),
+        subtitles: count(StreamKind::Subtitle),
+        chapters: details.chapters.len(),
+        attachments: details.attachments.len(),
+    })
+}
+
+fn find_frames(
+    path: &Path,
+    source: &mut Source,
+    video: usize,
+    tell: &mut impl FnMut(News),
+) -> Result<Index, SourceError> {
+    let found = Index::known(path, video);
+    let known = match found {
+        Some(_) => Some(Known::Before),
+        None => source.has_table().then_some(Known::Table),
+    };
+    tell(News {
+        phase: Some(Step::Frames),
+        known,
+        ..News::default()
+    });
+    if let Some(index) = found {
+        return Ok(index);
+    }
+    let mut damaged = 0;
+    let index = Index::open(path, source, video, |scan| {
+        damaged = scan.damaged;
+        tell(News {
+            read: scan.position,
+            frames: Some(scan.pictures),
+            time: Some(scan.time as f64 / 1e9),
+            damaged: Some(damaged),
+            ..News::default()
+        });
+    })?;
+    tell(News {
+        damaged: Some(damaged),
+        ..News::default()
+    });
+    Ok(index)
 }
 
 /// Describes the sound in a file, to add it to a video.

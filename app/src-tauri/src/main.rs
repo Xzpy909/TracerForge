@@ -6,7 +6,7 @@
 mod queue;
 mod release;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -34,6 +34,8 @@ struct App {
     own: Mutex<Tools>,
     preview: Mutex<Option<Preview>>,
     queue: Arc<Queue>,
+    /// The files that nobody wants to open any more.
+    stopped: Mutex<HashSet<PathBuf>>,
     settings: PathBuf,
     /// Held while Cargo works, because it can only do one thing at a time.
     updating: Mutex<()>,
@@ -106,22 +108,33 @@ fn picture(width: u32, height: u32, pixels: &[u8]) -> Response {
     Response::new(bytes)
 }
 
+/// What is new about a file that is being opened.
 #[derive(Clone, Serialize)]
-struct Opening {
-    path: String,
-    done: f64,
+struct Opening<T> {
+    path: PathBuf,
+    #[serde(flatten)]
+    news: T,
 }
 
 #[tauri::command]
-async fn open_file(app: AppHandle, path: String) -> Result<serde_json::Value, String> {
+async fn open_file(app: AppHandle, path: PathBuf) -> Result<serde_json::Value, String> {
     let handle = app.clone();
     away(app, move |app| {
-        program::describe(&app.tools(), Path::new(&path), |done| {
+        lock(&app.stopped).remove(&path);
+        program::describe(&app.tools(), &path, |news| {
             let path = path.clone();
-            let _ = handle.emit("opening", Opening { path, done });
+            let is_wanted = !lock(&app.stopped).contains(&path);
+            let _ = handle.emit("opening", Opening { path, news });
+            is_wanted
         })
     })
     .await
+}
+
+/// Lets `open_file` fail.
+#[tauri::command]
+fn stop_opening(app: State<App>, path: PathBuf) {
+    lock(&app.stopped).insert(path);
 }
 
 #[tauri::command]
@@ -164,23 +177,52 @@ struct Findings {
     fields: Fields,
 }
 
-/// Looks for black bars and interlacing in some frames of a script. It has its
-/// own process, so the preview does not wait for it.
+/// How many places were looked at.
+#[derive(Clone, Serialize)]
+struct Checked {
+    checked: usize,
+    places: usize,
+}
+
+/// Looks for black bars and interlacing at some frames of a script, each with one
+/// before and after it. It has its own process, so the preview does not wait for it.
 #[tauri::command]
-async fn examine(app: AppHandle, script: String) -> Result<Findings, String> {
+async fn examine(
+    app: AppHandle,
+    path: PathBuf,
+    script: String,
+    samples: Vec<usize>,
+) -> Result<Findings, String> {
+    let handle = app.clone();
     away(app, move |app| {
-        const COUNT: usize = 6;
+        /// Bars are the same all over a video, so some of the places do.
+        const SCREENS: usize = 6;
         let text = |failure: Failure| failure.text().to_owned();
+        let tell = |checked| {
+            let places = samples.len();
+            let news = Checked { checked, places };
+            let path = path.clone();
+            let _ = handle.emit("opening", Opening { path, news });
+        };
+        tell(0);
         let mut preview = Preview::start(&app.tools()).map_err(text)?;
         let outputs = preview.open(&script).map_err(text)?;
-        let (output, video) = outputs.first().ok_or("The script has no output.")?;
-        let frames = (1..=COUNT).map(|part| video.frames * part / (COUNT + 1));
-        let screens: Result<Vec<Screen>, Failure> = frames
-            .map(|number| preview.frame(*output, number))
-            .collect();
+        let (output, _) = outputs.first().ok_or("The script has no output.")?;
+        let (mut looks, mut screens) = (Vec::new(), Vec::new());
+        for (place, &number) in samples.iter().enumerate() {
+            looks.push(preview.look(*output, number).map_err(text)?);
+            // Every part of the video has one.
+            if (place + 1) * SCREENS / samples.len() > place * SCREENS / samples.len() {
+                screens.push(preview.frame(*output, number).map_err(text)?);
+            }
+            tell(place + 1);
+        }
+        if samples.is_empty() {
+            screens.push(preview.frame(*output, 0).map_err(text)?);
+        }
         Ok(Findings {
-            bars: bars::find(&screens.map_err(text)?),
-            fields: preview.fields(*output).map_err(text)?,
+            bars: bars::find(&screens),
+            fields: preview.fields(&looks).map_err(text)?,
         })
     })
     .await
@@ -711,6 +753,7 @@ fn main() {
                 session: config.join("session.json"),
                 is_updated,
                 release: Mutex::default(),
+                stopped: Mutex::default(),
                 setup: Mutex::default(),
             });
             let handle = app.handle().clone();
@@ -738,6 +781,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_file,
+            stop_opening,
             open_subtitles,
             open_sound,
             preview_open,

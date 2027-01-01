@@ -210,7 +210,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "mkv-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/mkv-tracer?branch=main#5ca63b387f66a91eaf8d782890957845c4134985"
+source = "git+https://github.com/Xzpy909/mkv-tracer?branch=main#515dfb047cd684b202e85160b7b68af3a8379c50"
 
 [[package]]
 name = "mp4-tracer"

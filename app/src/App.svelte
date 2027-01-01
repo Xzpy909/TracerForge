@@ -3,7 +3,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { ask } from '@tauri-apps/plugin-dialog';
-  import { installUpdate } from './lib/api.ts';
+  import { type OpeningNews, installUpdate } from './lib/api.ts';
   import { app, secondsLeft } from './lib/app.svelte.ts';
   import { ENCODER_NAMES } from './lib/encoders.ts';
   import { clock, duration, frameRate } from './lib/format.ts';
@@ -17,6 +17,7 @@
   import Jobs from './parts/Jobs.svelte';
   import Menu from './parts/Menu.svelte';
   import NewsDialog from './parts/NewsDialog.svelte';
+  import OpeningDialog from './parts/OpeningDialog.svelte';
   import OptionsDialog from './parts/OptionsDialog.svelte';
   import Preview from './parts/Preview.svelte';
   import ProgramsDialog from './parts/ProgramsDialog.svelte';
@@ -33,9 +34,7 @@
 
   $effect(() => {
     const waiting = [
-      listen<{ done: number }>('opening', ({ payload }) => {
-        if (app.opening) app.opening.done = payload.done;
-      }),
+      listen<OpeningNews & { path: string }>('opening', ({ payload }) => app.hearOpening(payload)),
       getCurrentWebview().onDragDropEvent(({ payload }) => {
         isDragging = payload.type === 'enter' || payload.type === 'over';
         if (payload.type === 'drop') void app.openFiles(payload.paths);
@@ -101,17 +100,32 @@
     shutdown: 'The computer shuts down',
   };
 
+  // The first picture is the end of reading, and the end of its window.
+  $effect(() => {
+    const { previewer, current } = app;
+    for (const opening of app.openings) {
+      if (opening.phase !== 'picture') continue;
+      const isShown = previewer.path === opening.path || previewer.error;
+      if (isShown || current?.file.path !== opening.path) opening.phase = 'checks';
+    }
+    const isOver = !app.openings.some(({ isPending, phase }) => isPending || phase === 'failed');
+    if (isOver) app.showsOpening = false;
+  });
+
   function key(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
     if (app.menu) app.menu = null;
     else if (app.dialog) app.dialog = null;
+    else if (app.showsOpening) app.hideOpening();
     else app.selected = null;
   }
 
   const status = $derived.by(() => {
-    if (app.opening) {
-      const { name, done } = app.opening;
-      return `Reading ${name}${done ? ` · ${Math.round(done * 100)}%` : ''}`;
+    const { opening } = app;
+    if (opening?.isReading) {
+      const { name, phase, done, secondsLeft } = opening;
+      const left = secondsLeft ? ` · ${duration(secondsLeft)} left` : '';
+      return `Opening ${name}${phase === 'frames' ? ` · ${Math.floor(done * 100)}%${left}` : ''}`;
     }
     const { activeJob: job } = app;
     const parts: string[] = [];
@@ -161,8 +175,10 @@
       </aside>
     {:else}
       <div class="empty">
-        <p>{app.opening ? `Reading ${app.opening.name}` : 'Drop videos here'}</p>
-        {#if !app.opening}<button onclick={() => app.browse()}>Open file</button>{/if}
+        <p>{app.opening?.isPending ? `Opening ${app.opening.name}` : 'Drop videos here'}</p>
+        {#if app.opening?.isPending}
+          <button onclick={() => (app.showsOpening = true)}>Show details</button>
+        {:else}<button onclick={() => app.browse()}>Open file</button>{/if}
       </div>
     {/if}
   {/if}
@@ -206,6 +222,7 @@
     <ScriptDialog {project} />
   {/if}
 {/if}
+{#if app.showsOpening && app.opening && !app.dialog}<OpeningDialog opening={app.opening} />{/if}
 {#if app.menu}<Menu {...app.menu} />{/if}
 
 <style>

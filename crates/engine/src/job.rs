@@ -127,8 +127,8 @@ fn work(job: &Job, tools: &Tools, control: &Control) -> Result<(), String> {
     let mut source = Source::open(&job.source).map_err(text)?;
     let video = main_video(&source)?;
     let details = source.details().map_err(text)?;
-    let index = Index::open(&job.source, &mut source, video.index, |done| {
-        control.update(|status| status.done = done);
+    let index = Index::open(&job.source, &mut source, video.index, |scan| {
+        control.update(|status| status.done = scan.done);
     });
     let index = index.map_err(text)?;
     if job.keep.iter().any(|&(_, last)| last >= index.len()) {
