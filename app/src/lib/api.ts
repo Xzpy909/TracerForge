@@ -125,6 +125,8 @@ export interface JobState {
   name: string;
   target: string;
   phase: Phase;
+  /** Whether it has its turn. Others wait until they are switched on. */
+  isOn: boolean;
   done: number;
   frames: number;
   allFrames: number;
@@ -137,6 +139,13 @@ export interface JobState {
   sourceFrame: number;
   picture: number;
   error: string | null;
+}
+
+/** What happens after jobs. */
+export interface Plan {
+  /** Whether to pause when the job that runs is finished. */
+  stopsAfterJob: boolean;
+  whenDone: 'nothing' | 'close' | 'sleep' | 'hibernate' | 'shutdown';
 }
 
 /** Paths of the programs, empty if one is not found. */
@@ -186,11 +195,27 @@ export const previewFrame = (output: number, number: number) =>
   picture('preview_frame', { output, number });
 export const examine = (script: string) => invoke<Findings>('examine', { script });
 
-export const queueAdd = (job: Job) => invoke<number>('queue_add', { job });
+/** Adds a job, or puts it in the place of one that waits. */
+export const queueAdd = (job: Job, replaces: number | null = null) =>
+  invoke<number>('queue_add', { job, replaces });
 export const queueRun = (isRunning: boolean) => invoke<void>('queue_run', { isRunning });
-export const queueRemove = (id: number) => invoke<void>('queue_remove', { id });
+/** Takes jobs off the list that do not run. */
+export const queueRemove = (ids: number[]) => invoke<void>('queue_remove', { ids });
+/** Brings back what was removed last. */
+export const queueRestore = () => invoke<void>('queue_restore');
+/** Puts the jobs that wait in this order. */
+export const queueOrder = (ids: number[]) => invoke<void>('queue_order', { ids });
+export const queueSwitch = (ids: number[], isOn: boolean) =>
+  invoke<void>('queue_switch', { ids, isOn });
+/** Lets jobs that are over wait again. */
+export const queueAgain = (ids: number[]) => invoke<void>('queue_again', { ids });
+/** Ends the job that runs. It can wait again, switched off. */
+export const queueStop = (id: number, waitsAgain: boolean) =>
+  invoke<void>('queue_stop', { id, waitsAgain });
+export const queuePlan = (plan: Plan) => invoke<void>('queue_plan', { plan });
+export const showInFolder = (path: string) => invoke<void>('show_in_folder', { path });
 export const queueState = () =>
-  invoke<{ isRunning: boolean; jobs: JobState[] }>('queue_state');
+  invoke<{ isRunning: boolean; plan: Plan; jobs: JobState[] }>('queue_state');
 export const jobText = (id: number, from: number) =>
   invoke<[string[], string]>('job_text', { id, from });
 export const jobPicture = (id: number) => picture('job_picture', { id });

@@ -4,7 +4,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { ask } from '@tauri-apps/plugin-dialog';
   import { installUpdate } from './lib/api.ts';
-  import { app, isOver, secondsLeft } from './lib/app.svelte.ts';
+  import { app, secondsLeft } from './lib/app.svelte.ts';
   import { ENCODER_NAMES } from './lib/encoders.ts';
   import { clock, duration, frameRate } from './lib/format.ts';
   import ContainerCard from './parts/ContainerCard.svelte';
@@ -90,10 +90,12 @@
       const { name, done } = app.opening;
       return `Reading ${name}${done ? ` · ${Math.round(done * 100)}%` : ''}`;
     }
-    const { activeJob: job, jobs } = app;
+    const { activeJob: job } = app;
     const parts: string[] = [];
     if (app.page === 'jobs') {
-      parts.push(`${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}`, `${jobs.filter(isOver).length} finished`);
+      const on = app.waiting.filter((job) => job.isOn).length;
+      const off = app.waiting.length - on;
+      parts.push(`${on} waiting`, ...(off ? [`${off} off`] : []), `${app.finished.length} finished`);
     } else if (project) {
       const { width, height } = project.size;
       parts.push(`Output ${width}×${height}`, `${frameRate(project.outputFps)} fps`);
@@ -143,6 +145,11 @@
   {/if}
   <footer>
     <span class="mono cut">{status}</span>
+    {#if app.removed}
+      <span>{app.removed === 1 ? 'Job removed' : `${app.removed} jobs removed`}</span>
+      <button class="link undo" onclick={() => app.restoreJobs()}>Undo</button>
+      <span class="grow"></span>
+    {/if}
     {#if app.message}
       <span class="message cut" title={app.message}>{app.message}</span>
       <button class="link" onclick={() => (app.message = '')}>Close</button>
@@ -225,6 +232,11 @@
     gap: 14px;
     grid-column: 1 / -1;
     justify-content: space-between;
+  }
+
+  .undo {
+    color: #fff;
+    text-decoration: underline;
   }
 
   .message {

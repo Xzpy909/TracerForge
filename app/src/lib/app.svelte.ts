@@ -1,7 +1,7 @@
 /* The state of the window. */
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from './api.ts';
-import type { JobState, Programs } from './api.ts';
+import type { JobState, Plan, Programs } from './api.ts';
 import { type Languages, keptLanguages, withoutPairs } from './container.ts';
 import { baseName } from './format.ts';
 import type { MenuItem } from './menu.ts';
@@ -17,7 +17,8 @@ import {
 import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { AppUpdater } from './updates.svelte.ts';
-import type { Session } from './session.ts';
+import type { SavedProject, Session } from './session.ts';
+import { about, summary } from './jobs.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
 
 const VIDEOS =
@@ -38,6 +39,11 @@ export type Dialog =
 interface JobSource {
   frames: number;
   fps: number;
+  /** The encoder and its main settings, in a few words. */
+  summary?: string;
+  facts?: [string, string][];
+  /** All that was set, to change it again. */
+  saved?: SavedProject;
 }
 
 class App {
@@ -89,7 +95,20 @@ class App {
   );
   activeJob = $derived(this.jobs.find((job) => !isOver(job) && job.phase !== 'waiting') ?? null);
 
-  hasWork = $derived(this.jobs.some((job) => !isOver(job)));
+  waiting = $derived(this.jobs.filter((job) => job.phase === 'waiting'));
+  /** The newest comes first. */
+  finished = $derived(this.jobs.filter(isOver).reverse());
+
+  /** Those that the buttons and keys are about. */
+  picked = $state<number[]>([]);
+  /** Where a selection with Shift begins. */
+  #anchor: number | null = null;
+  plan = $state<Plan>({ stopsAfterJob: false, whenDone: 'nothing' });
+  /** How many jobs can be brought back. */
+  removed = $state(0);
+  #forgetting: ReturnType<typeof setTimeout> | undefined;
+
+  hasWork = $derived(this.activeJob !== null || this.waiting.some((job) => job.isOn));
 
   /** Whether a job runs, or the next one is about to. */
   isBusy = $derived(this.activeJob !== null || (this.isRunning && this.hasWork));
@@ -184,7 +203,7 @@ class App {
   async #openVideos(paths: string[]) {
     const template = this.templates.find(({ id }) => id === this.template) ?? this.templates[0];
     for (const path of paths) {
-      const known = this.projects.find((project) => project.file.path === path);
+      const known = this.projects.find((project) => project.file.path === path && project.jobId === null);
       if (known) {
         this.select(known);
         continue;
@@ -338,17 +357,39 @@ class App {
 
   /* Jobs */
 
-  async addJob(overwrite: boolean, isStarted: boolean) {
+  async addJob(overwrite: boolean, isStarted: boolean, replaces: number | null = null) {
     const project = this.current;
     if (!project) return;
-    const id = await api.queueAdd(project.job(overwrite));
-    this.jobSources.set(id, { frames: project.file.video.frames, fps: project.fps });
-    if (isStarted) {
-      await api.queueRun(true);
-      this.shownJob = null;
-      this.page = 'jobs';
-    }
+    const id = await api.queueAdd(project.job(overwrite), replaces);
+    this.jobSources.set(id, {
+      frames: project.file.video.frames,
+      fps: project.fps,
+      summary: summary(project),
+      facts: about(project),
+      saved: project.saved,
+    });
+    if (isStarted) await api.queueRun(true);
     await this.refresh();
+    if (!isStarted && replaces === null) return;
+    // The file was only open to change the job.
+    if (project.jobId !== null) this.close(project);
+    this.shownJob = isStarted ? null : id;
+    this.picked = isStarted ? [] : [id];
+    this.page = 'jobs';
+  }
+
+  /** Opens the file of a job with all that was set for it. */
+  async editJob(id: number) {
+    const open = this.projects.find(({ jobId }) => jobId === id);
+    if (open) return this.select(open);
+    const saved = this.jobSources.get(id)?.saved;
+    if (!saved) return;
+    const project = await this.#openVideo(saved.path, firstTemplates()[0]);
+    if (!project) return;
+    await this.addSubtitles(project, saved.added);
+    project.restore(saved);
+    project.jobId = id;
+    this.select(project);
   }
 
   async runJobs(isRunning: boolean) {
@@ -356,8 +397,66 @@ class App {
     await this.refresh();
   }
 
-  async removeJob(id: number) {
-    await api.queueRemove(id);
+  /** Chooses jobs as in a list of files. */
+  pick(id: number, event?: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) {
+    const ids = [this.activeJob, ...this.waiting, ...this.finished].flatMap((job) => job?.id ?? []);
+    if (event?.shiftKey && this.#anchor !== null && ids.includes(this.#anchor)) {
+      const [from, to] = [ids.indexOf(this.#anchor), ids.indexOf(id)].sort((a, b) => a - b);
+      this.picked = ids.slice(from, to + 1);
+    } else {
+      const isMore = event?.ctrlKey || event?.metaKey;
+      const isPicked = this.picked.includes(id);
+      if (!isMore) this.picked = [id];
+      else this.picked = isPicked ? this.picked.filter((other) => other !== id) : [...this.picked, id];
+      this.#anchor = id;
+    }
+    this.shownJob = id;
+  }
+
+  async switchJobs(ids: number[], isOn: boolean) {
+    await api.queueSwitch(ids, isOn);
+    await this.refresh();
+  }
+
+  async orderJobs(ids: number[]) {
+    await api.queueOrder(ids);
+    await this.refresh();
+  }
+
+  async runAgain(ids: number[]) {
+    await api.queueAgain(ids);
+    await this.refresh();
+  }
+
+  async stopJob(id: number, waitsAgain: boolean) {
+    await api.queueStop(id, waitsAgain);
+    await this.refresh();
+  }
+
+  async setPlan(plan: Partial<Plan>) {
+    await api.queuePlan({ ...$state.snapshot(this.plan), ...plan });
+    await this.refresh();
+  }
+
+  async removeJobs(ids: number[]) {
+    const isMine = (job: JobState) => ids.includes(job.id);
+    const list = this.waiting.some(isMine) ? this.waiting : this.finished;
+    const after = list.slice(list.findIndex(isMine)).find((job) => !isMine(job));
+    const next = after ?? list.findLast((job) => !isMine(job));
+    const before = this.jobs.length;
+    await api.queueRemove(ids);
+    await this.refresh();
+    this.removed = before - this.jobs.length;
+    clearTimeout(this.#forgetting);
+    this.#forgetting = setTimeout(() => (this.removed = 0), 15000);
+    this.picked = [];
+    this.shownJob = null;
+    if (next) this.pick(next.id);
+  }
+
+  async restoreJobs() {
+    this.removed = 0;
+    await api.queueRestore();
     await this.refresh();
   }
 
@@ -365,6 +464,12 @@ class App {
     const state = await api.queueState();
     this.jobs = state.jobs;
     this.isRunning = state.isRunning;
+    this.plan = state.plan;
+    this.picked = this.picked.filter((id) => this.jobs.some((job) => job.id === id));
+    for (const project of this.projects) {
+      // It runs already, or is gone.
+      if (!this.waiting.some(({ id }) => id === project.jobId)) project.jobId = null;
+    }
   }
 
   showMenu(event: MouseEvent, items: () => MenuItem[]) {

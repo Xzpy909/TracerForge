@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { jobPicture, jobText } from '../lib/api.ts';
+  import { type Plan, jobPicture, jobText } from '../lib/api.ts';
   import { app, isOver, progress, secondsLeft } from '../lib/app.svelte.ts';
   import { clock, duration, fileSize } from '../lib/format.ts';
   import { plain, styled } from '../lib/terminal.ts';
-  import JobCard from './JobCard.svelte';
+  import JobList from './JobList.svelte';
   import Picture from './Picture.svelte';
   import UpdateCard from './UpdateCard.svelte';
 
@@ -71,6 +71,16 @@
     ];
   });
 
+  const isWaiting = $derived(job?.phase === 'waiting');
+
+  const ENDS: [Plan['whenDone'], string][] = [
+    ['nothing', 'Do nothing'],
+    ['close', 'Close TracerForge'],
+    ['sleep', 'Sleep'],
+    ['hibernate', 'Hibernate'],
+    ['shutdown', 'Shut down'],
+  ];
+
   async function copy() {
     await navigator.clipboard.writeText([...lines, live].map(plain).join('\n').trimEnd());
     hasCopied = true;
@@ -88,17 +98,54 @@
         </button>
       {/if}
     </header>
-    <div class="list">
-      {#each app.jobs as other (other.id)}
-        <JobCard job={other} isShown={other.id === id} />
-      {:else}
-        <p class="muted">No jobs yet.</p>
-      {/each}
-    </div>
+    <JobList />
+    {#if app.hasWork}
+      <div class="plan">
+        {#if app.activeJob}
+          <label>
+            <span class="grow">Pause after this job</span>
+            <input
+              type="checkbox"
+              checked={app.plan.stopsAfterJob}
+              onchange={(event) => app.setPlan({ stopsAfterJob: event.currentTarget.checked })}
+            />
+          </label>
+        {/if}
+        <label>
+          <span class="grow">When all are done</span>
+          <select
+            value={app.plan.whenDone}
+            onchange={(event) => app.setPlan({ whenDone: event.currentTarget.value as Plan['whenDone'] })}
+          >
+            {#each ENDS as [value, text] (value)}<option {value}>{text}</option>{/each}
+          </select>
+        </label>
+      </div>
+    {/if}
     <UpdateCard />
   </aside>
 
-  {#if job}
+  {#if job && isWaiting}
+    <main>
+      <section>
+        <div class="facts">
+          <div class="head">
+            <b class="cut grow" title={job.target}>{job.name}</b>
+            <button onclick={() => app.editJob(job.id)}>Edit</button>
+          </div>
+          <p class="muted">
+            {job.isOn ? 'Waiting' : 'Switched off, so it is skipped'}
+          </p>
+          <dl>
+            <div><dt>Encoder</dt><dd class="mono">{source?.summary}</dd></div>
+            {#each source?.facts ?? [] as [name, value] (name)}
+              <div><dt>{name}</dt><dd class="mono">{value}</dd></div>
+            {/each}
+          </dl>
+        </div>
+      </section>
+    </main>
+  {:else if job}
     <main>
       <section>
         <div class="now">
@@ -115,6 +162,7 @@
         <div class="facts">
           <div class="head">
             <b class="cut grow" title={job.target}>{job.name}</b>
+            {#if isOver(job)}<button onclick={() => app.runAgain([job.id])}>Run again</button>{/if}
             <span class="mono percent">{(progress(job) * 100).toFixed(1)}%</span>
           </div>
           <div class="bar"><i style:width="{progress(job) * 100}%"></i></div>
@@ -143,7 +191,7 @@
     display: grid;
     min-height: 0;
     grid-column: 1 / -1;
-    grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
   }
 
   aside,
@@ -165,17 +213,29 @@
     padding: 0 12px;
   }
 
-  .list {
+  .plan {
     display: grid;
-    overflow: auto;
-    flex: 1;
-    align-content: start;
-    padding: 0 8px 8px;
-    gap: 7px;
+    padding: 6px 12px;
+    border-top: 1px solid var(--line);
   }
 
-  .list p {
-    margin: 0 4px;
+  .plan label {
+    display: flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .plan select {
+    width: 150px;
+  }
+
+  .head button {
+    font-size: 13px;
+  }
+
+  .facts p {
+    margin: 4px 0 14px;
   }
 
   main {

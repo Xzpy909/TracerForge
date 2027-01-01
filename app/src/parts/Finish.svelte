@@ -19,9 +19,16 @@
 
   /** The job that waits for the permission to replace a file. */
   let replacing = $state<{ target: string; isStarted: boolean } | null>(null);
+  /** The job that gets the new settings. */
+  let replaces: number | null = null;
   let error = $state('');
 
   const PROGRAMS = { av1: 'av1enc', x264: 'x264', x265: 'x265' } as const;
+
+  /** Another job that makes the same file. */
+  const rival = $derived(
+    app.waiting.find(({ id, target }) => id !== project.jobId && target === project.targetFile),
+  );
 
   const tip = $derived.by((): Tip => {
     const { encoder, values, bars, container, file, tracks } = project;
@@ -45,6 +52,10 @@
       const { isStarted } = replacing;
       return { text: 'This file exists.', button: 'Replace', act: () => void add(true, isStarted) };
     }
+    if (rival) {
+      const act = () => void app.addJob(false, false, rival.id);
+      return { text: 'A job already makes this file.', button: 'Replace job', act };
+    }
     if (project.isHdr && isEightBit(encoder, values)) {
       const act = () => (project.values = withTenBits(encoder, values));
       return { text: 'HDR needs 10 bits.', button: 'Use 10 bits', act };
@@ -65,10 +76,15 @@
         return;
       }
       replacing = null;
-      await app.addJob(overwrite, isStarted);
+      await app.addJob(overwrite, isStarted, isStarted ? null : replaces);
     } catch (problem) {
       error = String(problem);
     }
+  }
+
+  function change(id: number | null) {
+    replaces = id;
+    void add(false, false);
   }
 
   function setTarget(path: string) {
@@ -105,10 +121,17 @@
     {#if tip.button}<button onclick={tip.act}>{tip.button}</button>{/if}
   </div>
   <div class="buttons">
-    <button class="main grow" disabled={tip.isBlocking} onclick={() => add(false, true)}>
-      Encode
-    </button>
-    <button disabled={tip.isBlocking} onclick={() => add(false, false)}>Add job</button>
+    {#if project.jobId !== null}
+      <button class="main grow" disabled={tip.isBlocking} onclick={() => change(project.jobId)}>
+        Save job
+      </button>
+      <button disabled={tip.isBlocking} onclick={() => change(null)}>Add as new job</button>
+    {:else}
+      <button class="main grow" disabled={tip.isBlocking} onclick={() => add(false, true)}>
+        Encode
+      </button>
+      <button disabled={tip.isBlocking} onclick={() => change(null)}>Add job</button>
+    {/if}
   </div>
 </div>
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte.ts';
   import Icon from './Icon.svelte';
-  import JobCard from './JobCard.svelte';
+  import JobList from './JobList.svelte';
   import UpdateCard from './UpdateCard.svelte';
 </script>
 
@@ -15,7 +15,9 @@
           ></span>
           <span class="text">
             <span class="cut">{project.file.name}</span>
-            <span class="mono muted cut">{project.file.video.codec}</span>
+            <span class="mono muted cut">
+              {project.jobId === null ? project.file.video.codec : 'Changing a job'}
+            </span>
           </span>
         </button>
         <button class="quiet close" title="Close" onclick={() => app.close(project)}>
@@ -25,16 +27,14 @@
     {/each}
   </div>
   <div class="title jobs">
-    Jobs <b class="grow">{app.jobs.length}</b>
+    Jobs <b class="grow">{app.waiting.length + (app.activeJob ? 1 : 0)}</b>
     {#if app.hasWork}
       <button class="link" onclick={() => app.runJobs(!app.isRunning)}>
         {app.isRunning ? 'Pause' : 'Start'}
       </button>
     {/if}
   </div>
-  <div class="list">
-    {#each app.jobs as job (job.id)}<JobCard {job} />{/each}
-  </div>
+  <JobList isSmall />
   <UpdateCard />
 </aside>
 
@@ -129,15 +129,5 @@
   .file:hover .close,
   .close:focus-visible {
     display: block;
-  }
-
-  .list {
-    display: flex;
-    overflow: auto;
-    min-height: 0;
-    flex: 1;
-    flex-direction: column;
-    padding: 0 8px 10px;
-    gap: 5px;
   }
 </style>

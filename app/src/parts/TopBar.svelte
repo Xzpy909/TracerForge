@@ -1,13 +1,13 @@
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { app, isOver } from '../lib/app.svelte.ts';
+  import { app } from '../lib/app.svelte.ts';
   import { clock, frameRate } from '../lib/format.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
   import Icon from './Icon.svelte';
 
   const project = $derived(app.current);
   const template = $derived(app.templates.find(({ id }) => id === app.template));
-  const left = $derived(app.jobs.filter((job) => !isOver(job)).length);
+  const left = $derived(app.waiting.filter((job) => job.isOn).length + (app.activeJob ? 1 : 0));
 
   const templateItems = (): MenuItem[] => [
     ...grouped(

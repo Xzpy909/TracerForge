@@ -46,6 +46,8 @@ export const toChoices = (filters: Filter[]): FilterChoice[] =>
 
 export class Project {
   readonly id = newId();
+  /** The job that is changed here. */
+  jobId = $state<number | null>(null);
   /** The video file. Subtitles that were added are among its tracks. */
   file = $state.raw() as FileInfo;
   thumbnail = $state('');
