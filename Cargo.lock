@@ -20,8 +20,8 @@ source = "git+https://github.com/Xzpy909/audio-tracer?branch=main#52d56987d51e25
 
 [[package]]
 name = "av1-tracer"
-version = "0.2.0"
-source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#807c8fa7e21a1d51f6d2d93d0f111732ff0e0fc3"
+version = "0.4.0"
+source = "git+https://github.com/Xzpy909/av1-tracer?branch=main#f5fcb70eefcdb2c02afa5e2d7dc248fbdf408579"
 
 [[package]]
 name = "bitstream-io"
@@ -215,7 +215,7 @@ source = "git+https://github.com/Xzpy909/mkv-tracer?branch=main#515dfb047cd684b2
 [[package]]
 name = "mp4-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/mp4-tracer?branch=main#e14a551d923b655a729a1fd358b0a8e2d808cac3"
+source = "git+https://github.com/Xzpy909/mp4-tracer?branch=main#49e82498ee661e835b0098dd0fbe9a4c321a5f14"
 
 [[package]]
 name = "no_std_io2"
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "r264-tracer"
 version = "1.0.0"
-source = "git+https://github.com/Xzpy909/r264-tracer?branch=main#811b6339b42c6f376afe4ca669f276600b0013aa"
+source = "git+https://github.com/Xzpy909/r264-tracer?branch=main#7ce4b781811872531a4cec2f89b3585b88ead1e3"
 
 [[package]]
 name = "r265-tracer"
@@ -458,7 +458,7 @@ source = "git+https://github.com/Xzpy909/video-container-tracer?branch=main#8373
 [[package]]
 name = "video-tracer"
 version = "1.0.0"
-source = "git+https://github.com/Xzpy909/video-tracer?branch=main#0715a1bac6138e5c99a4e797c54635672b4b06bb"
+source = "git+https://github.com/Xzpy909/video-tracer?branch=main#26248b12f34b2df4c306a55f2f06701b26ef9f98"
 
 [[package]]
 name = "vpx-tracer"
