@@ -11,7 +11,7 @@
     hasSlider = false,
   }: { project: Project; option: Option; hasSlider?: boolean } = $props();
 
-  const value = $derived(valueOf(project.encoder, project.values, option));
+  const value = $derived(valueOf(project.encoder, project.used, option));
 
   /** What the job takes from the source if nothing is chosen here. */
   const automatic = $derived(project.colors.find(([name]) => name === option.option));

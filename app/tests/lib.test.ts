@@ -16,12 +16,12 @@ import {
   trackNotes,
   withoutPairs,
 } from '../src/lib/container.ts';
-import { findOption, passes, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
+import { findOption, passes, wantedSize, withSize, withValue, words, zoneOptions } from '../src/lib/encoders.ts';
 import { type Filter, finalSize, pictureFactor, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
 import { dropped, moved } from '../src/lib/moves.ts';
 import { addedFiles, restoreTracks } from '../src/lib/session.ts';
-import { restOf } from '../src/lib/size.ts';
+import { bitrateFor, restOf } from '../src/lib/size.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 import { newTracers } from '../src/lib/tracers.ts';
 
@@ -364,4 +364,27 @@ test('tells encoders about the colors of the source', () => {
     colorOptions(file, 'av1', true).flat().join(' '),
     '--primaries bt709 --transfer bt709 --matrix bt709 --chroma left',
   );
+});
+
+test('keeps to a size or to a bitrate, whichever was set last', () => {
+  const bitrate = findOption('av1', 'bitrate');
+  const sized = withSize({ mode: 1, bitrate: 1343, speed: 1 }, 256);
+  assert.deepEqual(sized, { mode: 1, speed: 1, size: 256 });
+  assert.equal(wantedSize('av1', sized), 256);
+  assert.equal(wantedSize('av1', { ...sized, mode: 0 }), null);
+  assert.equal(wantedSize('x265', { mode: 3, size: 256 }), 256);
+  // Other settings leave the size as it is. Even the usual bitrate replaces it.
+  assert.equal(withValue('av1', sized, findOption('av1', 'speed'), 4).size, 256);
+  assert.deepEqual(withValue('av1', sized, bitrate, 1500), { mode: 1, speed: 1, bitrate: 1500 });
+  assert.deepEqual(withValue('av1', sized, bitrate, 2000), { mode: 1, speed: 1 });
+});
+
+test('finds the bitrate for a size', () => {
+  const rest = { bytes: 24 * 1024 ** 2, isComplete: true };
+  const sizeWith = (rate: number, seconds: number) => (rate * 125 * seconds + rest.bytes) / 1024 ** 2;
+  for (const seconds of [60, 1420, 2700]) {
+    assert.ok(Math.abs(sizeWith(bitrateFor(256, rest, seconds), seconds) - 256) < 0.2);
+  }
+  assert.equal(bitrateFor(20, rest, 1420), 1);
+  assert.equal(bitrateFor(4000, rest, 1), 1_000_000);
 });
