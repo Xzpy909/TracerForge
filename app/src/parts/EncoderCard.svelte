@@ -8,7 +8,8 @@
     isVisible,
     mainOptions,
     valueOf,
-    withValue,
+    wantedSize,
+    withSize,
   } from '../lib/encoders.ts';
   import { MEGABYTE } from '../lib/format.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
@@ -34,16 +35,17 @@
   );
   const changes = $derived(
     allOptions(project.encoder).filter((option) =>
-      isChanged(project.encoder, project.values, option),
+      isChanged(project.encoder, project.used, option),
     ).length,
   );
   const isEdited = $derived(
     profile &&
-      allOptions(project.encoder).some(
-        (option) =>
-          valueOf(project.encoder, project.values, option) !==
-          valueOf(project.encoder, profile.values, option),
-      ),
+      (profile.values.size !== project.values.size ||
+        allOptions(project.encoder).some(
+          (option) =>
+            valueOf(project.encoder, project.values, option) !==
+            valueOf(project.encoder, profile.values, option),
+        )),
   );
 
   const color = $derived.by(() => {
@@ -54,27 +56,23 @@
   });
 
   const bitrate = $derived(options.find(({ key }) => key === 'bitrate'));
-  const seconds = $derived(project.kept / project.fps);
+  const wanted = $derived(wantedSize(project.encoder, project.values));
   /** Megabytes of the finished file. */
   const size = $derived.by(() => {
-    if (!bitrate) return 0;
+    if (wanted !== null || !bitrate) return wanted ?? 0;
     const video = Number(valueOf(project.encoder, project.values, bitrate));
-    return (video * 125 * seconds + project.rest.bytes) / MEGABYTE;
+    return (video * 125 * project.seconds + project.rest.bytes) / MEGABYTE;
   });
 
-  /** Chooses the bitrate that leads to a size. */
+  /** Keeps to a size from now on, whatever bitrate that takes. */
   function setSize(input: HTMLInputElement) {
     const typed = input.valueAsNumber;
-    if (bitrate && typed > 0) {
-      const rate = Math.round((typed * MEGABYTE - project.rest.bytes) / 125 / seconds);
-      const [low, high] = bitrate.range ?? [1, Infinity];
-      const value = Math.min(high, Math.max(low, 1, rate));
-      project.values = withValue(project.encoder, project.values, bitrate, value);
-    }
+    if (typed > 0) project.values = withSize(project.values, typed);
     input.value = shownSize(size);
   }
 
-  const shownSize = (size: number) => size.toFixed(size < 100 ? 1 : 0);
+  const shownSize = (size: number) =>
+    wanted === null ? size.toFixed(size < 100 ? 1 : 0) : String(wanted);
 
   const items = (): MenuItem[] => [
     ...grouped(
@@ -100,12 +98,12 @@
     <Icon name="down" size={13} />
   </button>
   {#each options as option (option.key)}
-    <div class="row">
+    <div class={['row', { follows: option === bitrate && wanted !== null }]}>
       <span class="cut label" title={option.option}>{option.label}</span>
       <OptionField {project} {option} hasSlider />
     </div>
     {#if option === bitrate}
-      <div class="row">
+      <div class={['row', { follows: wanted === null }]}>
         <span class="label">Size</span>
         <div class="size">
           <span class="muted cut">
@@ -115,7 +113,7 @@
             class="mono"
             type="number"
             aria-label="Size in megabytes"
-            title="Type a size to get the bitrate for it"
+            title="Type a size to keep to it. The bitrate then follows, also in templates"
             min="0"
             step="any"
             value={shownSize(size)}
@@ -176,6 +174,11 @@
 
   .label {
     color: var(--soft);
+  }
+
+  /* Of bitrate and size, the one that comes from the other. */
+  .follows :global(input[type='number']) {
+    color: var(--muted);
   }
 
   .size {

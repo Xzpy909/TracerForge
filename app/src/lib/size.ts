@@ -1,6 +1,7 @@
 /* How large the finished file gets, besides its video. */
 import type { FileInfo, TrackInfo } from './api.ts';
 import type { Container, Track } from './container.ts';
+import { MEGABYTE } from './format.ts';
 
 /** Bytes that a file needs for each packet, besides what is in it. */
 const PER_PACKET = 8;
@@ -10,6 +11,9 @@ const OPUS_PACKETS = 50;
 
 /** What FLAC usually leaves of sound that is not compressed. */
 const FLAC_SHARE = 0.6;
+
+/** The most that the encoders take, in kb/s. */
+const HIGHEST_BITRATE = 1_000_000;
 
 export interface Length {
   /** Frames of the source that stay, and all of them. */
@@ -62,4 +66,10 @@ export function restOf(
     bytes: bytes.reduce((sum: number, size) => sum + (size ?? 0), 0),
     isComplete: !sizes.includes(null),
   };
+}
+
+/** The bitrate of a video, in kb/s, that leads to a file with so many megabytes. */
+export function bitrateFor(megabytes: number, rest: Rest, seconds: number): number {
+  const rate = Math.round((megabytes * MEGABYTE - rest.bytes) / 125 / seconds);
+  return Math.min(HIGHEST_BITRATE, Math.max(1, rate));
 }

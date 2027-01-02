@@ -305,6 +305,7 @@ class App {
     await this.addTracks(project, 'audio', saved.addedSound ?? []);
     await this.addTracks(project, 'subtitle', saved.added);
     project.restore(saved);
+    await project.measureAdded();
     return project;
   }
 

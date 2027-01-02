@@ -4,7 +4,8 @@
   import { exists } from '../lib/api.ts';
   import { app } from '../lib/app.svelte.ts';
   import { fitsMp4 } from '../lib/container.ts';
-  import { isEightBit, lacksBitrate, withTenBits } from '../lib/encoders.ts';
+  import { isEightBit, lacksBitrate, wantedSize, withTenBits } from '../lib/encoders.ts';
+  import { MEGABYTE, fileSize } from '../lib/format.ts';
   import type { Project } from '../lib/project.svelte.ts';
 
   let { project }: { project: Project } = $props();
@@ -38,7 +39,12 @@
       const act = () => (app.dialog = { name: 'programs' });
       return { text: `${program} was not found.`, button: 'Find', act, isBlocking: true };
     }
-    if (lacksBitrate(encoder, values)) return { text: 'Set a bitrate.', isBlocking: true };
+    if (lacksBitrate(encoder, project.used)) return { text: 'Set a bitrate.', isBlocking: true };
+    const wanted = wantedSize(encoder, values);
+    if (wanted !== null && project.rest.bytes >= wanted * MEGABYTE) {
+      const text = `Too small: ${fileSize(project.rest.bytes)} without the video.`;
+      return { text, isBlocking: true };
+    }
     const isLeft = tracks.some((track, place) => track.isKept && !fitsMp4(track, file.tracks[place]));
     if (container.isMp4 && isLeft) {
       const act = () => (container.isMp4 = false);

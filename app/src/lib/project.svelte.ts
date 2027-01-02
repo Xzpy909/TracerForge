@@ -11,7 +11,7 @@ import {
   newTrack,
   trackKey,
 } from './container.ts';
-import { type Values, type Zone, isEightBit, passes, zoneOptions } from './encoders.ts';
+import { type Values, type Zone, isEightBit, passes, wantedSize, zoneOptions } from './encoders.ts';
 import {
   type Category,
   type Crop,
@@ -25,7 +25,7 @@ import {
 } from './filters.ts';
 import { type Hdr, hdrJob, hdrRows } from './hdr.ts';
 import type { FilterChoice, Template } from './presets.ts';
-import { restOf } from './size.ts';
+import { bitrateFor, restOf } from './size.ts';
 import { type SavedProject, addedFiles, restoreTracks } from './session.ts';
 
 /** Some frames in a row. Those of cuts stay in the video, zones have their own
@@ -61,6 +61,7 @@ export class Project {
   /** Those that need whole pictures of the source come first. */
   filters = $state<Filter[]>([]);
   encoder = $state<EncoderId>('av1');
+  /** What was chosen. See `used` for the bitrate that a size leads to. */
   values = $state.raw<Values>({});
   /** The profile that the values came from. */
   profile = $state<number | null>(null);
@@ -107,7 +108,8 @@ export class Project {
     return { ...plain, added, addedSound, jobId: this.jobId, ...others };
   }
 
-  /** Goes back to what was set before. The tracks of added files have to be there. */
+  /** Goes back to what was set before. The tracks of added files have to be there,
+      and `measureAdded` has to come after it. */
   restore(saved: SavedProject) {
     const { crop, encoder, values, profile, container, hdr, target } = saved;
     Object.assign(this, { crop, encoder, values, profile, container, hdr, target });
@@ -117,7 +119,6 @@ export class Project {
     this.zones = saved.zones.map((part) => ({ ...part, id: newId() }));
     Object.assign(this, restoreTracks(this.file, this.tracks, saved.tracks));
     this.goto(saved.frame);
-    void this.measureAdded();
   }
 
   /** Adds tracks from other files, unless they are there already. */
@@ -184,7 +185,7 @@ export class Project {
   /** The options for each time that the encoder runs. */
   passes = $derived.by(() => {
     const zones = this.encoder === 'av1' ? zoneOptions(this.zones, this.#parts.keep, this.factor) : [];
-    return passes(this.encoder, this.values).map((options) => [...options, ...zones]);
+    return passes(this.encoder, this.used).map((options) => [...options, ...zones]);
   });
 
   /** What the encoder is told about the colors, unless the values have it. */
@@ -205,6 +206,19 @@ export class Project {
   rest = $derived.by(() => {
     const length = { kept: this.kept, frames: this.file.video.frames, fps: this.fps, factor: this.factor };
     return restOf(this.file, this.tracks, this.container, this.addedSizes, length);
+  });
+
+  /** Seconds of the finished file. */
+  get seconds() {
+    return this.kept / this.fps;
+  }
+
+  /** The values for the encoder. If a size is wanted, the bitrate follows
+      everything that changes the length or the rest of the file. */
+  used = $derived.by((): Values => {
+    const size = wantedSize(this.encoder, this.values);
+    if (size === null) return this.values;
+    return { ...this.values, bitrate: bitrateFor(size, this.rest, this.seconds) };
   });
 
   /** Asks for the sizes of attached files that are not known yet. */

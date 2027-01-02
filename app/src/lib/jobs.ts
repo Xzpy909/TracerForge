@@ -1,6 +1,6 @@
 /* What is said about a job. */
 import { clock, frameRate } from './format.ts';
-import { ENCODER_NAMES, isVisible, mainOptions, valueOf } from './encoders.ts';
+import { ENCODER_NAMES, isVisible, mainOptions, valueOf, wantedSize } from './encoders.ts';
 import { kindOf } from './filters.ts';
 import type { Project } from './project.svelte.ts';
 
@@ -9,7 +9,9 @@ export function summary({ encoder, values }: Project): string {
   const shown = mainOptions(encoder).filter(
     (option) => option.key !== 'mode' && isVisible(encoder, values, option),
   );
+  const size = wantedSize(encoder, values);
   const texts = shown.slice(0, 2).map((option) => {
+    if (option.key === 'bitrate' && size !== null) return `Size ${size} MB`;
     const value = valueOf(encoder, values, option);
     return `${option.label} ${option.choices?.[Number(value)] ?? value}`;
   });

@@ -3,7 +3,8 @@ import type { EncoderId } from './api.ts';
 import data from './encoders.json' with { type: 'json' };
 
 export type Value = number | boolean | string;
-/** Only what differs from the defaults. */
+/** Only what differs from the defaults. With a `size`, in megabytes, the finished
+    file is to get that large, and the bitrate depends on the file. */
 export type Values = Record<string, Value>;
 
 export interface Option {
@@ -237,7 +238,19 @@ export function isChanged(encoder: EncoderId, values: Values, option: Option): b
   );
 }
 
-/** Sets a value, or forgets it if it is what comes without it. */
+/** The megabytes that the finished file is to have, or null if something else decides. */
+export function wantedSize(encoder: EncoderId, values: Values): number | null {
+  const isUsed = isVisible(encoder, values, findOption(encoder, 'bitrate'));
+  return isUsed && values.size ? Number(values.size) : null;
+}
+
+/** Sets the size. The bitrate that was there is no longer wanted. */
+export function withSize({ bitrate: _, ...others }: Values, size: number): Values {
+  return { ...others, size };
+}
+
+/** Sets a value, or forgets it if it is what comes without it. A bitrate takes the
+    place of a size. */
 export function withValue(
   encoder: EncoderId,
   values: Values,
@@ -245,6 +258,7 @@ export function withValue(
   value: Value,
 ): Values {
   const { [option.key]: _, ...others } = values;
+  if (option.key === 'bitrate') delete others.size;
   const plain = option.start ?? defaultOf(encoder, others, option);
   return String(value) === String(plain) ? others : { ...others, [option.key]: value };
 }

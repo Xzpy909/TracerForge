@@ -33,7 +33,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
   the frames, the cropping and the new size. Profile 7 becomes 8.1.
 - Can keep the metadata of the source, such as dates, the place and the device.
   Videos that phones store on their side are always shown upright.
-- Templates can remember which languages to keep in new files.
+- Templates can remember which languages to keep in new files. They also keep a file size or a
+  bitrate, whichever was set last: with a size, each file gets the bitrate that leads to it.
 - Runs jobs one after the other and shows what the encoder says.
 - Jobs can be moved, skipped, changed, stopped and repeated. Those that wait are still there at
   the next start. When all are done, the computer can sleep or shut down.

@@ -33,9 +33,9 @@
   const isSearching = $derived(wanted !== '' || onlyChanged);
 
   const isHit = (option: Option) =>
-    isVisible(encoder, project.values, option) &&
+    isVisible(encoder, project.used, option) &&
     `${option.label} ${option.option}`.toLowerCase().includes(wanted) &&
-    (!onlyChanged || isChanged(encoder, project.values, option));
+    (!onlyChanged || isChanged(encoder, project.used, option));
 
   const groups = $derived(
     (isSearching ? categories : [categories[place] ?? categories[0]])
@@ -69,16 +69,16 @@
   );
 
   const count = (options: Option[]) =>
-    options.filter((option) => isChanged(encoder, project.values, option)).length;
+    options.filter((option) => isChanged(encoder, project.used, option)).length;
 
   function defaultText(option: Option): string {
-    const value = defaultOf(encoder, project.values, option);
+    const value = defaultOf(encoder, project.used, option);
     if (option.type === 'switch') return value ? 'on' : 'off';
     return option.choices?.[Number(value)] ?? String(value);
   }
 
   function reset(option: Option) {
-    const value = defaultOf(encoder, project.values, option);
+    const value = defaultOf(encoder, project.used, option);
     project.values = withValue(encoder, project.values, option, value);
   }
 
@@ -124,7 +124,7 @@
       {#each groups as group (group.name)}
         <h2>{group.name}</h2>
         {#each group.options as option (option.key)}
-          {const isNew = $derived(isChanged(encoder, project.values, option))}
+          {const isNew = $derived(isChanged(encoder, project.used, option))}
           <div class="row">
             <span>
               <span class={{ changed: isNew }}>{option.label}</span>
