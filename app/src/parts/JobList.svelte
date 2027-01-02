@@ -2,18 +2,16 @@
   /* The jobs: the one that runs, those that wait in their order, and the finished ones. */
   import type { JobState } from '../lib/api.ts';
   import { showInFolder } from '../lib/api.ts';
-  import { app } from '../lib/app.svelte.ts';
+  import { app, isOver } from '../lib/app.svelte.ts';
   import { type Move, dropped, moved } from '../lib/moves.ts';
   import type { MenuItem } from '../lib/menu.ts';
+  import { splitNames } from '../lib/names.ts';
   import Icon from './Icon.svelte';
   import JobCard from './JobCard.svelte';
-
-  let { isSmall = false }: { isSmall?: boolean } = $props();
 
   let list: HTMLElement;
   /** The place where the jobs go that are dragged. */
   let gap = $state<number | null>(null);
-  let areFinishedShown = $state(false);
 
   const ids = $derived(app.waiting.map((job) => job.id));
   const waitingPicked = $derived(ids.filter((id) => app.picked.includes(id)));
@@ -22,7 +20,19 @@
   const isLast = $derived(
     waitingPicked.every((id, place) => ids.at(place - waitingPicked.length) === id),
   );
-  const hasFinished = $derived(!isSmall || areFinishedShown);
+
+  // As text, so that nothing is worked out again while jobs only go on.
+  const names = $derived(app.jobs.map(({ name }) => name).join('\n'));
+  const parts = $derived(splitNames(names.split('\n')));
+
+  const reading = $derived(app.coming.find(({ opening }) => opening.isReading));
+
+  const templateOf = ({ id }: JobState) => app.jobSources.get(id)?.template ?? app.jobSources.get(id)?.summary ?? '';
+  /** The template of all jobs, if it is the same one. Then it need not stand in each line. */
+  const common = $derived.by(() => {
+    const all = new Set([...app.waiting, ...(app.activeJob ? [app.activeJob] : [])].map(templateOf));
+    return all.size === 1 ? [...all][0] : null;
+  });
 
   const move = (where: Move) => void app.orderJobs(moved(ids, waitingPicked, where));
 
@@ -35,7 +45,7 @@
   }
 
   function step(by: number, event: KeyboardEvent) {
-    const jobs = [app.activeJob, ...app.waiting, ...(hasFinished ? app.finished : [])].filter((job) => job !== null);
+    const jobs = [app.activeJob, ...app.waiting, ...app.finished].filter((job) => job !== null);
     const at = jobs.findIndex((job) => job.id === app.shownJob);
     const next = jobs[Math.min(jobs.length - 1, Math.max(0, at + by))];
     if (!next) return;
@@ -130,7 +140,6 @@
       if (last.type === 'pointercancel') return;
       if (place !== null) return void app.orderJobs(dropped(ids, waitingPicked, place));
       app.pick(job.id, last);
-      if (isSmall && !last.ctrlKey && !last.metaKey && !last.shiftKey) app.page = 'jobs';
     };
     card.setPointerCapture(event.pointerId);
     card.addEventListener('pointermove', follow);
@@ -143,7 +152,8 @@
   <div
     class={['job', {
       waiting: job.phase === 'waiting',
-      picked: app.picked.includes(job.id) || (!isSmall && !app.picked.length && job === app.job),
+      active: job === app.activeJob,
+      picked: app.picked.includes(job.id) || (!app.picked.length && job === app.job),
       dragged: gap !== null && waitingPicked.includes(job.id),
     }]}
     id="job-{job.id}"
@@ -151,18 +161,17 @@
     role="option"
     tabindex="-1"
     aria-selected={app.picked.includes(job.id)}
-    title={job.target}
     onpointerdown={(event) => press(event, job)}
     oncontextmenu={(event) => openMenu(event, job)}
     ondblclick={() => job.phase === 'waiting' && app.editJob(job.id)}
   >
-    <JobCard {job} {isSmall} {place} onstop={(event) => app.showMenu(event, stopItems(job))} />
+    <JobCard {job} {place} parts={parts.get(job.name)} hasTemplate={common === null && !isOver(job)} onstop={(event) => app.showMenu(event, stopItems(job))} />
   </div>
 {/snippet}
 
 <!-- The list keeps the focus, so that keys still work after a job has moved. -->
 <div
-  class={['list', { small: isSmall }]}
+  class="list"
   bind:this={list}
   role="listbox"
   tabindex="0"
@@ -173,7 +182,7 @@
   onfocusin={({ target }) => (target as Element).closest('.job') && list.focus({ preventScroll: true })}
 >
   {#if app.activeJob}{@render card(app.activeJob)}{/if}
-  {#if !isSmall && app.waiting.length}
+  {#if app.waiting.length}
     <div class="title tools">
       <input
         type="checkbox"
@@ -185,6 +194,7 @@
       />
       <span class="grow">
         Waiting <b>{on.length === ids.length ? ids.length : `${on.length} of ${ids.length}`}</b>
+        {#if common}<span class="common">{common}</span>{/if}
       </span>
       <button class="quiet icon" title="Move up (Ctrl+↑)" disabled={isFirst} onclick={() => move('up')}>
         <Icon name="up" />
@@ -215,24 +225,23 @@
     {@render card(job, on.indexOf(job) + 1)}
   {/each}
   {#if gap === ids.length}<hr />{/if}
+  {#if app.coming.length}
+    <div class="coming">
+      <span class="mono">+{app.coming.length}</span>
+      <span class="grow muted cut">{reading ? `Reading ${reading.opening.name}` : 'Waiting to be read'}</span>
+      <button class="link" title="Do not add them" onclick={() => app.stopComing()}>Cancel</button>
+    </div>
+  {/if}
   {#if app.finished.length}
     <div class="title">
-      {#if isSmall}
-        <button class="link grow" onclick={() => (areFinishedShown = !areFinishedShown)}>
-          {app.finished.length} finished
-        </button>
-      {:else}
-        <span class="grow">Finished</span>
-        <button class="link" onclick={() => app.removeJobs(app.finished.map(({ id }) => id))}>
-          Clear
-        </button>
-      {/if}
+      <span class="grow">Finished <b>{app.finished.length}</b></span>
+      <button class="link" onclick={() => app.removeJobs(app.finished.map(({ id }) => id))}>Clear</button>
     </div>
-    {#if hasFinished}
-      {#each app.finished as job (job.id)}{@render card(job)}{/each}
-    {/if}
+    {#each app.finished as job (job.id)}{@render card(job)}{/each}
   {/if}
-  {#if !isSmall && !app.jobs.length}<p class="muted">No jobs yet.</p>{/if}
+  {#if !app.jobs.length && !app.coming.length}
+    <p class="muted">No jobs yet. Drop videos here, or open them.</p>
+  {/if}
 </div>
 
 <style>
@@ -244,40 +253,38 @@
     flex: 1;
     flex-direction: column;
     padding: 1px 8px 10px;
-    gap: 5px;
     outline: none;
   }
 
   .job {
+    position: relative;
     display: flex;
-    min-height: 32px;
+    min-height: 31px;
     flex: none;
     align-items: center;
-    padding: 6px 9px;
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    background: var(--card);
+    padding: 0 4px 0 10px;
+    border-radius: 6px;
     cursor: default;
-    gap: 9px;
+    gap: 12px;
     outline: none;
     touch-action: none;
   }
 
   .job:hover {
-    border-color: #4a4a50;
+    background: var(--card);
   }
 
   .job.picked {
-    border-color: #6b6b72;
     background: #38383d;
   }
 
-  .small .job {
-    padding-block: 4px;
+  .job.active {
+    min-height: 42px;
+    padding-bottom: 6px;
   }
 
   .list:focus-visible .picked {
-    border-color: #a0a0a8;
+    box-shadow: inset 0 0 0 1px #6b6b72;
   }
 
   .dragged {
@@ -289,21 +296,37 @@
     height: 2px;
     flex: none;
     border: 0;
-    margin: -3.5px 0;
+    margin: -1px 0;
     border-radius: 1px;
     background: #d4d4d8;
   }
 
-  .title {
+  .title,
+  .coming {
     display: flex;
     flex: none;
-    padding: 9px 4px 2px;
+    align-items: center;
+    padding: 12px 8px 4px 10px;
     color: var(--muted);
     font-size: 12px;
   }
 
+  .coming {
+    min-height: 31px;
+    padding-block: 0;
+    gap: 12px;
+  }
+
+  .coming .mono {
+    width: 46px;
+  }
+
   .title b {
     color: #e6e6e6;
+  }
+
+  .common {
+    margin-left: 12px;
   }
 
   /* Stays in reach when there are many jobs. */
@@ -311,22 +334,17 @@
     position: sticky;
     z-index: 1;
     top: -1px;
-    align-items: center;
-    padding: 4px 0 2px 10px;
+    padding: 6px 0 4px 10px;
     background: var(--panel);
-    gap: 9px;
+    gap: 8px;
   }
 
   .tools .icon {
     width: 28px;
-    margin-left: -7px;
-  }
-
-  .title .grow {
-    text-align: left;
+    margin-left: -6px;
   }
 
   p {
-    margin: 0 4px;
+    margin: 12px 10px;
   }
 </style>

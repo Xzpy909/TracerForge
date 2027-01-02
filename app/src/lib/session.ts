@@ -24,6 +24,10 @@ export interface SavedProject {
   container: Container;
   hdr: Hdr;
   target: string;
+  /** The number of the template. Older versions did not write it down. */
+  template?: number | null;
+  /** Whether something else was set after it was chosen. */
+  isChanged?: boolean;
   /** The job that is changed there. */
   jobId?: number | null;
 }

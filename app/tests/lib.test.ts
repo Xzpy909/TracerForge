@@ -8,10 +8,13 @@ import {
   countChanges,
   countLanguages,
   fitsMp4,
+  isLanguage,
   keepLanguages,
   keptLanguages,
+  languageNames,
   newContainer,
   newTrack,
+  ruleFor,
   trackKey,
   trackNotes,
   withoutPairs,
@@ -20,8 +23,11 @@ import { findOption, passes, wantedSize, withSize, withValue, words, zoneOptions
 import { type Filter, finalSize, pictureFactor, script } from '../src/lib/filters.ts';
 import { hdrJob, hdrRows } from '../src/lib/hdr.ts';
 import { dropped, moved } from '../src/lib/moves.ts';
+import { byName, splitNames } from '../src/lib/names.ts';
+import { describe, firstTemplates } from '../src/lib/presets.ts';
 import { addedFiles, restoreTracks } from '../src/lib/session.ts';
 import { bitrateFor, restOf } from '../src/lib/size.ts';
+import { filesOf, findResults, targetFor } from '../src/lib/targets.ts';
 import { plain, styled } from '../src/lib/terminal.ts';
 import { newTracers } from '../src/lib/tracers.ts';
 
@@ -157,6 +163,91 @@ test('counts the languages of tracks', () => {
   assert.deepEqual(keep({ audio: ['fra'], subtitle: ['fra'] }), [true, true, false, false]);
   assert.deepEqual(keep({ audio: [] }), [false, false, true, true]);
   assert.deepEqual(keptLanguages(file, infos.map(newTrack), 'subtitle'), ['eng', 'hun']);
+
+  const spare = (otherwise: 'first' | 'none') => {
+    const tracks = infos.map(newTrack);
+    keepLanguages(file, tracks, { audio: ['fra'] }, otherwise);
+    return tracks.map(({ isKept }) => isKept);
+  };
+  assert.deepEqual(spare('first'), [true, false, true, true]);
+  assert.deepEqual(spare('none'), [false, false, true, true]);
+});
+
+test('makes rules out of the tracks that are kept', () => {
+  const track = (kind: string, language: string) => ({ kind, language, codec: 'AAC', canCopy: true });
+  const infos = [track('audio', 'jpn'), track('audio', 'eng'), track('subtitle', 'eng')];
+  const file = { tracks: infos } as unknown as FileInfo;
+  const tracks = file.tracks.map(newTrack);
+  assert.deepEqual(ruleFor(file, tracks), {});
+  tracks[1].isKept = false;
+  assert.deepEqual(ruleFor(file, tracks), { audio: ['jpn'] });
+  // This file has no French subtitles, but others may.
+  const before = { audio: ['jpn'], subtitle: ['eng', 'fra'] };
+  assert.deepEqual(ruleFor(file, tracks, before), before);
+  tracks[2].isKept = false;
+  assert.deepEqual(ruleFor(file, tracks, before), { audio: ['jpn'], subtitle: [] });
+  tracks[1].isKept = true;
+  assert.deepEqual(ruleFor(file, tracks, before), { subtitle: [] });
+});
+
+test('knows other codes of languages', () => {
+  assert.ok(isLanguage('deu', 'ger') && isLanguage('ger', 'de') && isLanguage('por', 'pt-BR'));
+  assert.ok(!isLanguage('pt-BR', 'por') && !isLanguage('jpn', 'eng'));
+  assert.equal(languageNames(['jpn', 'ger', 'qaa'], 'or'), 'Japanese, German or qaa');
+});
+
+test('finds what is different in names', () => {
+  const split = (...names: string[]) => [...splitNames(names).values()].map((parts) => parts.join('|'));
+  const moonforge = (part: string) => `[Lantern] Moonforge no Yoru - ${part} encoded.mkv`;
+  assert.deepEqual(
+    split(moonforge('01 (1080p) [0A1B2C3D]'), moonforge('02 (1080p) [4E5F6A7B]'), 'Whiplash.mkv'),
+    [
+      '[Lantern] Moonforge no Yoru - |01| (1080p) [0A1B2C3D] encoded.mkv',
+      '[Lantern] Moonforge no Yoru - |02| (1080p) [4E5F6A7B] encoded.mkv',
+      '|Whiplash.mkv|',
+    ],
+  );
+  // Another series of the same people does not count.
+  assert.deepEqual(split('[Lantern] Calypso - 3.mkv', '[Lantern] Calypso - 4.mkv', moonforge('1'))[0], '[Lantern] Calypso - |3|.mkv');
+  // The episode stays in view, also if it has several parts.
+  assert.deepEqual(split('Calypso.S01E01.Part.A.mkv', 'Calypso.S01E01.Part.B.mkv', 'Calypso.S01E02.mkv'), [
+    'Calypso.|S01E01.Part.A|.mkv',
+    'Calypso.|S01E01.Part.B|.mkv',
+    'Calypso.|S01E02|.mkv',
+  ]);
+  assert.deepEqual(split('Whiplash.mkv', 'Whiplash.mkv'), ['|Whiplash.mkv|']);
+  // One that is alone.
+  assert.deepEqual(split(moonforge('07 - Rain')), [
+    '[Lantern] Moonforge no Yoru - |07| - Rain encoded.mkv',
+  ]);
+  assert.deepEqual(split('Calypso.S01E01.Rain.mkv'), ['Calypso.|S01E01|.Rain.mkv']);
+  assert.deepEqual(split('Whiplash 2 2014 1080p.mkv'), ['|Whiplash 2 2014 1080p.mkv|']);
+  assert.deepEqual(['Calypso 10', 'Calypso 2'].sort(byName), ['Calypso 2', 'Calypso 10']);
+});
+
+test('finds the places of finished files', () => {
+  const source = 'D:\\Videos\\Moonforge 1.5.mkv';
+  assert.equal(targetFor(source), 'D:\\Videos\\Moonforge 1.5 encoded');
+  assert.equal(targetFor(source, 'E:\\', ''), 'E:\\Moonforge 1.5');
+  assert.equal(targetFor('/videos/Calypso.mkv', '/encoded', ' small'), '/encoded/Calypso small');
+
+  const videos = ['D:\\Calypso.mkv', 'D:\\Calypso 2.mkv', 'D:\\Calypso encoded.mkv'];
+  const others = ['D:\\Calypso.eng.srt', 'D:\\calypso 2.srt', 'D:\\Whiplash.srt'];
+  assert.deepEqual(filesOf(videos[0], videos, others), ['D:\\Calypso.eng.srt']);
+  assert.deepEqual(filesOf(videos[1], videos, others), ['D:\\calypso 2.srt']);
+  assert.deepEqual(findResults(videos), ['D:\\Calypso encoded.mkv']);
+  assert.deepEqual(findResults(videos, ''), []);
+});
+
+test('says what templates do', () => {
+  const [template] = firstTemplates();
+  assert.deepEqual(describe(template), ['AV1 · Quality 100', 'All sound and subtitles']);
+  const filters = [{ name: 'CAS', isOn: true, values: {} }];
+  const languages = { audio: ['jpn'], subtitle: [] };
+  assert.deepEqual(describe({ ...template, values: { mode: 1, size: 300 }, filters, languages }), [
+    'AV1 · 300 MB · CAS',
+    'jpn sound, no subtitles',
+  ]);
 });
 
 test('takes subtitles from other files', () => {

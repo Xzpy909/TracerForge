@@ -9,7 +9,11 @@
     project,
     option,
     hasSlider = false,
-  }: { project: Project; option: Option; hasSlider?: boolean } = $props();
+  }: {
+    project: Pick<Project, 'encoder' | 'values' | 'used' | 'colors'>;
+    option: Option;
+    hasSlider?: boolean;
+  } = $props();
 
   const value = $derived(valueOf(project.encoder, project.used, option));
 

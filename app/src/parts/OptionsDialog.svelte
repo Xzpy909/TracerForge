@@ -7,6 +7,7 @@
     defaultOf,
     isChanged,
     isVisible,
+    wantedSize,
     withValue,
   } from '../lib/encoders.ts';
   import type { Project } from '../lib/project.svelte.ts';
@@ -17,7 +18,13 @@
     project,
     startsWithChanged,
     category,
-  }: { project: Project; startsWithChanged: boolean; category?: string } = $props();
+    onclose,
+  }: {
+    project: Pick<Project, 'encoder' | 'values' | 'used' | 'colors' | 'passes' | 'automatic' | 'hdrRows' | 'hdr'>;
+    startsWithChanged: boolean;
+    category?: string;
+    onclose?: () => void;
+  } = $props();
 
   let search = $state('');
   // svelte-ignore state_referenced_locally
@@ -27,6 +34,7 @@
   let hasCopied = $state(false);
 
   const encoder = $derived(project.encoder);
+  const size = $derived(wantedSize(encoder, project.values));
   const { categories } = $derived(ENCODERS[encoder]);
   const total = $derived(allOptions(encoder).length);
   const wanted = $derived(search.trim().toLowerCase());
@@ -89,7 +97,7 @@
   }
 </script>
 
-<Dialog title="Encoder options" note={ENCODER_NAMES[encoder]} width="1040px" height="780px">
+<Dialog title="Encoder options" note={ENCODER_NAMES[encoder]} width="1040px" height="780px" {onclose}>
   {#snippet head()}
     <!-- svelte-ignore a11y_autofocus -->
     <input
@@ -130,7 +138,9 @@
               <span class={{ changed: isNew }}>{option.label}</span>
               <span class="mono name">{option.option || option.off || ''}</span>
             </span>
-            <OptionField {project} {option} />
+            {#if onclose && option.key === 'bitrate' && size !== null}
+              <span class="muted">Different in each file, for {size} MB</span>
+            {:else}<OptionField {project} {option} />{/if}
             {#if isNew}
               <button class="link" title="Back to {defaultText(option)}" onclick={() => reset(option)}>
                 Reset

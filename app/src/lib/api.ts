@@ -196,6 +196,10 @@ export interface JobSource {
   /** The encoder and its main settings, in a few words. */
   summary?: string;
   facts?: [string, string][];
+  /** The name of the template. */
+  template?: string;
+  /** What is different from other files with that template. */
+  notes?: string[];
   /** All that was set, to change it again. */
   saved?: SavedProject;
 }
@@ -241,6 +245,8 @@ export const openSubtitles = (path: string) =>
 /** Describes the sound in a file. */
 export const openSound = (path: string) => invoke<TrackInfo[]>('open_sound', { path });
 export const firstFiles = () => invoke<string[]>('first_files');
+/** Puts the files of each folder in its place. */
+export const filesIn = (paths: string[]) => invoke<string[]>('files_in', { paths });
 export const exists = (path: string) => invoke<boolean>('exists', { path });
 
 /** The size of a file in bytes, or null if it is not there. */
@@ -258,6 +264,8 @@ export const queueAdd = (job: Job, about: JobSource, replaces: number | null) =>
 /** Brings back the jobs of the last time. Gives what was said about each. */
 export const queueLoad = () => invoke<[number, JobSource | null][]>('queue_load');
 export const queueRun = (isRunning: boolean) => invoke<void>('queue_run', { isRunning });
+/** Tells whether the window is going to add more jobs by itself. */
+export const queueExpect = (expectsMore: boolean) => invoke<void>('queue_expect', { expectsMore });
 /** Takes jobs off the list that do not run. */
 export const queueRemove = (ids: number[]) => invoke<void>('queue_remove', { ids });
 /** Brings back what was removed last. */

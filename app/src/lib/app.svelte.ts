@@ -3,7 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import * as api from './api.ts';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { JobSource, JobState, OpeningNews, Plan, Programs, WhenDone } from './api.ts';
-import { type Languages, keptLanguages, withoutPairs } from './container.ts';
+import { type Languages, isLanguage, keptLanguages, ruleFor, withoutPairs } from './container.ts';
 import { baseName } from './format.ts';
 import type { MenuItem } from './menu.ts';
 import {
@@ -20,7 +20,12 @@ import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { AppUpdater } from './updates.svelte.ts';
 import type { SavedProject, Session } from './session.ts';
-import { about, summary } from './jobs.ts';
+import { Batch, type Row } from './batch.svelte.ts';
+import { summary } from './encoders.ts';
+import { kindOf as kindOfFilter } from './filters.ts';
+import { about } from './jobs.ts';
+import { byName } from './names.ts';
+import { isSamePath } from './targets.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
 
 const VIDEOS =
@@ -29,11 +34,16 @@ const SUBTITLES = 'srt ass ssa vtt sup idx sub ttml dfxp smi stl scc lrc'.split(
 /** Videos can have these tracks too, but only through "Add file". */
 const SOUND =
   'ac3 eac3 ec3 dts dtshd dtsma thd truehd mlp aac m4a mp3 mp2 flac wav w64 rf64 opus ogg oga mka wma'.split(' ');
+const KNOWN = [...VIDEOS, ...SUBTITLES, ...SOUND];
 const KINDS = {
   audio: { name: 'Sound', extensions: SOUND, open: api.openSound },
   subtitle: { name: 'Subtitles', extensions: SUBTITLES, open: api.openSubtitles },
 };
 type Kind = keyof typeof KINDS;
+
+const extensionOf = (path: string) => path.split('.').pop()?.toLowerCase() ?? '';
+const kindOf = (path: string): Kind | undefined =>
+  (['audio', 'subtitle'] as const).find((kind) => KINDS[kind].extensions.includes(extensionOf(path)));
 
 /** How long the user can stop what happens after the jobs. */
 const GRACE = 30_000;
@@ -48,7 +58,9 @@ export type Dialog =
   | { name: 'programs' }
   | { name: 'updates' }
   | { name: 'news' }
-  | { name: 'entries'; list: EntryList };
+  | { name: 'entries'; list: EntryList }
+  | { name: 'templates'; id: number | null; showsOptions?: boolean }
+  | { name: 'batch' };
 
 class App {
   page = $state<'edit' | 'jobs'>('edit');
@@ -68,6 +80,13 @@ class App {
       null,
   );
   message = $state('');
+  /** The one whose window is open, and all whose files are not jobs yet. */
+  batch = $state.raw<Batch | null>(null);
+  batches = $state.raw<Batch[]>([]);
+  /** Videos that become jobs as soon as they are read. */
+  coming = $derived(
+    this.batches.filter(({ goal }) => goal === 'jobs').flatMap(({ rows }) => rows.filter(({ isOpen }) => isOpen)),
+  );
 
   view = $state<'source' | 'filtered' | 'split'>('filtered');
   isFit = $state(true);
@@ -89,7 +108,7 @@ class App {
   ownPrograms = $state<Partial<Programs>>({});
   updater = new Updater(() => this.refreshPrograms());
   releases = new AppUpdater(
-    () => this.isBusy,
+    () => this.isBusy || this.coming.length > 0,
     () => this.session,
   );
   /** Before that, nothing is saved. */
@@ -123,7 +142,9 @@ class App {
   removed = $state(0);
   #forgetting: ReturnType<typeof setTimeout> | undefined;
 
-  hasWork = $derived(this.activeJob !== null || this.waiting.some((job) => job.isOn));
+  hasWork = $derived(
+    this.activeJob !== null || this.waiting.some((job) => job.isOn) || this.coming.length > 0,
+  );
 
   /** Whether a job runs, or the next one is about to. The queue stops by itself when
       nothing is left, which is a moment after the last job says that it is done. */
@@ -135,7 +156,7 @@ class App {
     > | null;
     if (saved?.profiles) this.profiles = saved.profiles;
     if (saved?.filterPresets) this.filterPresets = saved.filterPresets;
-    if (saved?.templates) this.templates = saved.templates;
+    if (saved?.templates?.length) this.templates = saved.templates;
     if (saved?.template !== undefined) this.template = saved.template;
     await this.choosePrograms(saved?.ownPrograms ?? {});
     this.isLoaded = true;
@@ -184,6 +205,11 @@ class App {
     if (paths) await this.openFiles(paths);
   }
 
+  async browseFolder() {
+    const folder = await open({ directory: true });
+    if (folder) await this.openFiles([folder]);
+  }
+
   /** Asks for files with sound or subtitles, and adds them. */
   async browseTracks(project: Project, kind: Kind) {
     const { name, extensions } = KINDS[kind];
@@ -203,24 +229,215 @@ class App {
     }
   }
 
-  /** Opens videos. Sound and subtitles that come along go to the last of them, or
-      to the one that is open. */
-  async openFiles(paths: string[]) {
-    const kindOf = (path: string): Kind | undefined => {
-      const extension = path.split('.').pop()?.toLowerCase() ?? '';
-      return (['audio', 'subtitle'] as const).find((kind) => KINDS[kind].extensions.includes(extension));
-    };
-    await this.#openVideos(paths.filter((path) => !kindOf(path)));
+  /** Opens a video, or asks what to do with several. Sound and subtitles that come
+      along go to the video with their name, or else to the one that is open. */
+  async openFiles(given: string[]) {
+    let paths: string[];
+    try {
+      // Other files in a folder are of no use. Those that were given by themselves may be videos.
+      const isUseful = (path: string) => given.includes(path) || KNOWN.includes(extensionOf(path));
+      paths = (await api.filesIn(given)).filter(isUseful);
+    } catch (error) {
+      this.message = String(error);
+      return;
+    }
+    if (given.length && !paths.length) this.message = 'There are no videos in this folder.';
+    const videos = paths.filter((path) => !kindOf(path));
+    const others = paths.filter((path) => kindOf(path));
+    // On the Jobs page, nobody wants to edit.
+    const isBatch = this.batch ? paths.length > 0 : videos.length > (this.page === 'jobs' ? 0 : 1);
+    if (isBatch) return this.#addBatch(videos, others);
+    await this.#openVideos(videos);
     for (const kind of ['audio', 'subtitle'] as const) {
-      const added = paths.filter((path) => kindOf(path) === kind);
+      const added = others.filter((path) => kindOf(path) === kind);
       if (!added.length) continue;
       if (this.current) await this.addTracks(this.current, kind, added);
       else this.message = 'Open a video first, then add its sound and subtitles.';
     }
   }
 
+  /* Several videos at once */
+
+  get #usualTemplate(): Template {
+    return this.templates.find(({ id }) => id === this.template) ?? this.templates[0];
+  }
+
+  #newBatch(template: Template | null): Batch {
+    const isTaken = (path: string) => this.jobs.some((job) => !isOver(job) && isSamePath(job.target, path));
+    const batch = new Batch(template, isTaken);
+    this.batch = batch;
+    this.batches = [...this.batches, batch];
+    return batch;
+  }
+
+  /** Shows the window that asks what to do with some videos, and reads them. If it is there
+      already, they join the others. */
+  async #addBatch(videos: string[], others: string[]) {
+    const batch = this.batch ?? this.#newBatch(this.#usualTemplate);
+    batch.add(videos.toSorted(byName).map((path) => new Opening(path)), others);
+    if (this.dialog?.name !== 'templates') this.dialog = { name: 'batch' };
+    await this.readBatch(batch);
+  }
+
+  /** The same for the files that are open. Their settings stay, unless a template is chosen. */
+  batchOpen() {
+    const projects = this.projects.filter(({ jobId }) => jobId === null);
+    const batch = this.#newBatch(null);
+    const openings = projects.map(({ file }) => {
+      const known = this.openings.find(({ path }) => path === file.path);
+      const opening = known ?? new Opening(file.path);
+      if (!known) opening.phase = 'done';
+      return opening;
+    });
+    batch.add(openings).forEach((row, place) => {
+      row.project = projects[place];
+      row.isOn = true;
+    });
+    this.dialog = { name: 'batch' };
+  }
+
+  /** Reads the files that are wanted, one after the other. */
+  async readBatch(batch: Batch) {
+    if (batch.isReading) return;
+    batch.isReading = true;
+    while (this.batches.includes(batch)) {
+      const row = batch.rows.find(({ isOn, opening }) => isOn && opening.phase === 'waiting');
+      if (!row) break;
+      await this.#readRow(batch, row);
+      void this.#useBatch(batch);
+    }
+    batch.isReading = false;
+  }
+
+  async #readRow(batch: Batch, row: Row) {
+    const { opening } = row;
+    this.openings = [...this.openings, opening];
+    opening.phase = 'contents';
+    try {
+      const file = await api.openFile(opening.path);
+      const project = new Project(file, batch.template ?? this.#usualTemplate);
+      for (const kind of ['audio', 'subtitle'] as const) {
+        await this.addTracks(project, kind, row.extras.filter((path) => kindOf(path) === kind));
+      }
+      batch.apply(project);
+      row.project = project;
+      opening.phase = 'checks';
+      // The next file need not wait for this, but each check takes a whole processor.
+      batch.checks = batch.checks.then(async () => {
+        if (this.batches.includes(batch)) await this.#examine(project, opening);
+        this.openings = this.openings.filter((other) => other !== opening);
+      });
+    } catch (error) {
+      // The user may have stopped it.
+      if (!this.openings.includes(opening)) row.isOn = false;
+      opening.fail(String(error));
+      this.openings = this.openings.filter((other) => other !== opening);
+    }
+  }
+
+  /** Makes jobs of the files that are ready, or opens them, once the user has said so. */
+  #useBatch(batch: Batch): Promise<void> {
+    batch.uses = batch.uses.then(async () => {
+      if (batch.goal === null) return;
+      for (const row of batch.rows) {
+        if (!this.batches.includes(batch)) return;
+        if (row.project && row.isOpen) await this.#useRow(batch, row, row.project);
+      }
+      if (batch.isOver && this.batches.includes(batch)) await this.#endBatch(batch);
+    });
+    return batch.uses;
+  }
+
+  async #useRow(batch: Batch, row: Row, project: Project) {
+    const { opening } = row;
+    if (batch.goal === 'edit') {
+      row.isUsed = true;
+      const known = this.projects.find(({ file, jobId }) => file.path === opening.path && jobId === null);
+      if (!known) this.projects.push(project);
+      if (!this.current || this.page === 'jobs') this.select(known ?? project);
+      return;
+    }
+    if (opening.phase !== 'done') return;
+    row.isThere = await api.exists(project.targetFile);
+    let reason = row.problem || (row.isSkipped ? 'encoded already' : '');
+    try {
+      if (!reason) await this.#queue(project, row.isThere, null, row.notes, batch.template?.name);
+    } catch (error) {
+      reason = String(error);
+    }
+    row.isUsed = true;
+    if (reason) batch.left.push([opening.name, reason]);
+    else this.projects = this.projects.filter((other) => other !== project);
+    await this.refresh();
+  }
+
+  async #endBatch(batch: Batch) {
+    this.batches = this.batches.filter((other) => other !== batch);
+    this.current ??= this.projects[0] ?? null;
+    // Its window is gone, so nobody would know.
+    const failed = batch.rows.filter(({ isOn, opening }) => isOn && opening.phase === 'failed');
+    const left = [...batch.left, ...failed.map(({ opening }) => [opening.name, opening.error])];
+    if (left.length) this.message = `Left out: ${left.map(([name, reason]) => `${name} (${reason})`).join(', ')}`;
+    await this.#tellComing();
+  }
+
+  /** While more jobs are coming, the queue does not stop, and the computer stays on. */
+  async #tellComing() {
+    await api.queueExpect(this.coming.length > 0);
+    await this.refresh();
+  }
+
+  async stopComing() {
+    const { coming } = this;
+    this.batches = this.batches.filter(({ goal }) => goal !== 'jobs');
+    for (const { opening } of coming) if (opening.isReading) void api.stopOpening(opening.path);
+    this.current ??= this.projects[0] ?? null;
+    await this.#tellComing();
+  }
+
+  async confirmBatch(isStarted: boolean) {
+    const { batch } = this;
+    if (!batch) return;
+    batch.goal = 'jobs';
+    if (batch.template) this.template = batch.template.id;
+    this.batch = null;
+    this.dialog = null;
+    const isIn = (project: Project) => batch.rows.some((row) => row.isOn && row.project === project);
+    if (this.current && isIn(this.current)) {
+      this.current = this.projects.find((project) => !isIn(project)) ?? null;
+    }
+    this.shownJob = null;
+    this.picked = [];
+    this.page = 'jobs';
+    await this.#tellComing();
+    if (isStarted) await this.runJobs(true);
+    await this.#useBatch(batch);
+  }
+
+  /** Leaves the window. The files can be opened instead, to be edited one by one. */
+  async leaveBatch(opensFiles: boolean) {
+    const { batch } = this;
+    if (!batch) return;
+    this.batch = null;
+    this.dialog = null;
+    if (opensFiles) {
+      batch.goal = 'edit';
+      return this.#useBatch(batch);
+    }
+    this.batches = this.batches.filter((other) => other !== batch);
+    for (const { opening } of batch.rows) if (opening.isReading) void api.stopOpening(opening.path);
+  }
+
+  /** Goes back to the window about new files if it is open. What was changed counts there too. */
+  closeTemplates() {
+    const { batch } = this;
+    this.dialog = batch ? { name: 'batch' } : null;
+    if (!batch?.template) return;
+    const { id } = batch.template;
+    batch.choose(this.templates.find((template) => template.id === id) ?? this.#usualTemplate);
+  }
+
   async #openVideos(paths: string[]) {
-    const template = this.templates.find(({ id }) => id === this.template) ?? this.templates[0];
     const openings = paths.map((path) => new Opening(path));
     this.openings = [...this.openings.filter(({ phase }) => phase !== 'done' && phase !== 'failed'), ...openings];
     // Most small files are open before anyone could read what happens.
@@ -234,7 +451,7 @@ class App {
         opening.phase = 'done';
         continue;
       }
-      const project = await this.#openVideo(opening, template ?? firstTemplates()[0]);
+      const project = await this.#openVideo(opening, this.#usualTemplate);
       if (!project) continue;
       this.select(project);
       opening.phase = 'picture';
@@ -299,12 +516,12 @@ class App {
   async #reopen(saved: SavedProject): Promise<Project | null> {
     const opening = new Opening(saved.path);
     this.openings = [...this.openings.filter(({ path }) => path !== saved.path), opening];
-    const project = await this.#openVideo(opening, firstTemplates()[0]);
+    const project = await this.#openVideo(opening, this.#usualTemplate);
     if (!project) return null;
     opening.phase = 'checks';
     await this.addTracks(project, 'audio', saved.addedSound ?? []);
     await this.addTracks(project, 'subtitle', saved.added);
-    project.restore(saved);
+    project.restore(saved, this.templates.find(({ id }) => id === saved.template) ?? null);
     await project.measureAdded();
     return project;
   }
@@ -329,10 +546,12 @@ class App {
       const { bars, fields } = await api.examine(path, script, video.samples);
       project.bars = bars;
       project.fields = fields;
+      project.adapt();
     } catch {
       // The preview shows what is wrong.
     }
     opening.phase = 'done';
+    for (const batch of this.batches) void this.#useBatch(batch);
   }
 
   select(project: Project) {
@@ -370,18 +589,29 @@ class App {
     this.current?.use(template);
   }
 
-  /** Whether new files start with the languages that are kept now. */
+  /** The one that the open file uses, as it is in the list. */
+  ownTemplate = $derived(this.templates.find(({ id }) => id === this.current?.template?.id) ?? null);
+
+  /** What a file is set to, such as "Anime, changed". */
+  templateName({ template, isChanged }: Project): string {
+    const known = this.templates.find(({ id }) => id === template?.id);
+    return known ? `${known.name}${isChanged ? ', changed' : ''}` : '';
+  }
+
+  /** Whether the template keeps the languages that are kept now. */
   remembersLanguages(kind: keyof Languages): boolean {
-    const template = this.templates.find(({ id }) => id === this.template);
-    const known = template?.languages?.[kind];
+    const known = this.ownTemplate?.languages?.[kind];
     if (!known || !this.current) return false;
     const kept = keptLanguages(this.current.file, this.current.tracks, kind);
-    return kept.length === known.length && kept.every((code) => known.includes(code));
+    return (
+      known.every((code) => kept.some((other) => isLanguage(code, other))) &&
+      kept.every((other) => known.some((code) => isLanguage(code, other)))
+    );
   }
 
   /** Writes them into the template, or forgets them. */
   rememberLanguages(kind: keyof Languages, isWanted: boolean) {
-    const template = this.templates.find(({ id }) => id === this.template);
+    const template = this.ownTemplate;
     if (!template || !this.current) return;
     const { [kind]: _, ...others } = template.languages ?? {};
     const kept = keptLanguages(this.current.file, this.current.tracks, kind);
@@ -403,20 +633,32 @@ class App {
     } else if (list === 'filterPresets') {
       this.filterPresets.push({ id, group: '', name: 'New preset', filters });
     } else {
+      const old = this.ownTemplate ? $state.snapshot(this.ownTemplate) : undefined;
       const { isMp4, keepsOrigin } = project.container;
-      const { file, tracks } = project;
-      const languages: Languages = {};
-      for (const kind of ['audio', 'subtitle'] as const) {
-        // Keeping everything means that languages do not matter.
-        const isAll = tracks.every(({ isKept }, i) => isKept || file.tracks[i].kind !== kind);
-        if (!isAll) languages[kind] = keptLanguages(file, tracks, kind);
-      }
-      const name = 'New template';
-      const container = { isMp4, keepsOrigin, languages };
-      this.templates.push({ id, group: '', name, encoder, values, filters, ...container });
+      const languages = ruleFor(project.file, project.tracks, old?.languages, old?.withoutSound);
+      const name = old ? `${old.name} copy` : 'New template';
+      const plain = { encoder, values, filters, isMp4, keepsOrigin, languages };
+      const template: Template = { group: '', ...old, ...plain, id, name };
+      this.templates.push(template);
+      project.template = template;
+      project.settle();
       this.template = id;
+      this.dialog = { name: 'templates', id };
+      return;
     }
     this.dialog = { name: 'entries', list };
+  }
+
+  /** Changes the template of the open file to what is set there now. */
+  saveTemplate() {
+    const { current: project, ownTemplate: template } = this;
+    if (!project || !template) return;
+    const { filters, ...others } = project.plain();
+    // Deinterlacing may only be there because of this file.
+    const isOwn = ({ name }: { name: string }) =>
+      !template.deinterlaces || kindOfFilter({ name }).category !== 'Field';
+    Object.assign(template, { ...others, values: { ...others.values }, filters: filters.filter(isOwn) });
+    project.settle();
   }
 
   entries(list: EntryList): Entry[] {
@@ -425,18 +667,32 @@ class App {
 
   /* Jobs */
 
-  async addJob(overwrite: boolean, isStarted: boolean, replaces: number | null = null) {
-    const project = this.current;
-    if (!project) return;
+  /** Hands a job over. Gives its number. */
+  async #queue(
+    project: Project,
+    overwrite: boolean,
+    replaces: number | null,
+    notes: string[] = [],
+    template = this.templateName(project),
+  ): Promise<number> {
     const source: JobSource = {
       frames: project.file.video.frames,
       fps: project.fps,
       summary: summary(project),
       facts: about(project),
+      template,
+      notes,
       saved: { ...project.saved, jobId: null },
     };
     const id = await api.queueAdd(project.job(overwrite), source, replaces);
     this.jobSources.set(id, source);
+    return id;
+  }
+
+  async addJob(overwrite: boolean, isStarted: boolean, replaces: number | null = null) {
+    const project = this.current;
+    if (!project) return;
+    const id = await this.#queue(project, overwrite, replaces);
     if (isStarted) await api.queueRun(true);
     await this.refresh();
     if (!isStarted && replaces === null) return;

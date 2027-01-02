@@ -6,30 +6,43 @@
   import Icon from './Icon.svelte';
 
   const project = $derived(app.current);
-  const template = $derived(app.templates.find(({ id }) => id === app.template));
+  /** What the open file uses, or what the next one is going to use. */
+  const template = $derived(project ? app.ownTemplate : app.templates.find(({ id }) => id === app.template));
+  const isChanged = $derived(project?.isChanged ?? false);
+
+  const openItems = (): MenuItem[] => [
+    { text: 'Files', run: () => void app.browse() },
+    { text: 'Folder', run: () => void app.browseFolder() },
+  ];
   const left = $derived(app.waiting.filter((job) => job.isOn).length + (app.activeJob ? 1 : 0));
 
   const templateItems = (): MenuItem[] => [
     ...grouped(
-      app.templates.map((template) => ({
-        path: template.group ? [template.group] : [],
+      app.templates.map((other) => ({
+        path: other.group ? [other.group] : [],
         item: {
-          text: template.name,
-          isTicked: template.id === app.template,
-          run: () => app.pickTemplate(template),
+          text: other.name,
+          isTicked: other.id === template?.id,
+          run: () => app.pickTemplate(other),
         },
       })),
     ),
     {
-      text: 'Save current',
+      text: template ? `Save in ${template.name}` : 'Save',
       hasLine: true,
+      isDisabled: !template || !isChanged,
+      run: () => app.saveTemplate(),
+    },
+    {
+      text: 'Save as new',
       isDisabled: !project,
       run: () => app.keep('templates'),
     },
-    { text: 'Edit templates', run: () => (app.dialog = { name: 'entries', list: 'templates' }) },
+    { text: 'Edit templates', run: () => (app.dialog = { name: 'templates', id: template?.id ?? null }) },
   ];
 
   const toolItems = (): MenuItem[] => [
+    { text: 'Templates', run: () => (app.dialog = { name: 'templates', id: null }) },
     { text: 'Programs', run: () => (app.dialog = { name: 'programs' }) },
     { text: 'Updates', run: () => (app.dialog = { name: 'updates' }) },
     { text: 'Thumbnail sheet', note: 'Later', isDisabled: true, hasLine: true },
@@ -67,10 +80,10 @@
       Jobs <span class="mono">{left || ''}</span>
     </button>
   </div>
+  <button class="quiet" onclick={(event) => app.showMenu(event, openItems)}>Open</button>
   {#if app.page === 'edit'}
-    <button class="quiet" onclick={() => app.browse()}>Open file</button>
     <button class="quiet" onclick={(event) => app.showMenu(event, templateItems)}>
-      Template: {template?.name ?? 'None'}
+      Template: {project ? app.templateName(project) || 'None' : (template?.name ?? 'None')}
     </button>
     {#if project}
       <span class="separator"></span>

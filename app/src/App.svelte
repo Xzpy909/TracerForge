@@ -7,6 +7,7 @@
   import { app, secondsLeft } from './lib/app.svelte.ts';
   import { ENCODER_NAMES } from './lib/encoders.ts';
   import { clock, duration, frameRate } from './lib/format.ts';
+  import BatchDialog from './parts/BatchDialog.svelte';
   import ContainerCard from './parts/ContainerCard.svelte';
   import ContainerDialog from './parts/ContainerDialog.svelte';
   import EncoderCard from './parts/EncoderCard.svelte';
@@ -22,6 +23,7 @@
   import Preview from './parts/Preview.svelte';
   import ProgramsDialog from './parts/ProgramsDialog.svelte';
   import ScriptDialog from './parts/ScriptDialog.svelte';
+  import TemplatesDialog from './parts/TemplatesDialog.svelte';
   import Timeline from './parts/Timeline.svelte';
   import TopBar from './parts/TopBar.svelte';
   import UpdatesDialog from './parts/UpdatesDialog.svelte';
@@ -42,6 +44,11 @@
       getCurrentWindow().onCloseRequested(async (event) => {
         if (app.activeJob) {
           const question = `${app.activeJob.name} is not finished. It starts from the beginning next time. Close anyway?`;
+          const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
+          if (!isSure) return event.preventDefault();
+        } else if (app.coming.length) {
+          const count = app.coming.length === 1 ? 'One video is' : `${app.coming.length} videos are`;
+          const question = `${count} not in the list of jobs yet, and would be forgotten. Close anyway?`;
           const isSure = await ask(question, { title: 'TracerForge', kind: 'warning' });
           if (!isSure) return event.preventDefault();
         }
@@ -115,6 +122,10 @@
   function key(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
     if (app.menu) app.menu = null;
+    else if (app.dialog?.name === 'batch') void app.leaveBatch(false);
+    else if (app.dialog?.name === 'templates' && app.dialog.showsOptions) {
+      app.dialog = { ...app.dialog, showsOptions: false };
+    } else if (app.dialog?.name === 'templates') app.closeTemplates();
     else if (app.dialog) app.dialog = null;
     else if (app.showsOpening) app.hideOpening();
     else app.selected = null;
@@ -132,7 +143,8 @@
     if (app.page === 'jobs') {
       const on = app.waiting.filter((job) => job.isOn).length;
       const off = app.waiting.length - on;
-      parts.push(`${on} waiting`, ...(off ? [`${off} off`] : []), `${app.finished.length} finished`);
+      const all = on + app.finished.length + app.coming.length + (app.activeJob ? 1 : 0);
+      if (all) parts.push(`${app.finished.length} of ${all} finished`, ...(off ? [`${off} off`] : []));
     } else if (project) {
       const { width, height } = project.size;
       parts.push(`Output ${width}×${height}`, `${frameRate(project.outputFps)} fps`);
@@ -140,7 +152,7 @@
       parts.push(project.container.isMp4 ? 'MP4' : 'MKV', ENCODER_NAMES[project.encoder]);
     }
     if (job && !app.isRunning) parts.push('Paused');
-    else if (job?.speed) {
+    else if (job?.speed && app.page !== 'jobs') {
       parts.push(`Encoding ${job.name}`, `${job.speed.toFixed(1)} fps`);
       if (job.pass < job.passes) parts.push(`Pass ${job.pass} of ${job.passes}`);
       else parts.push(`${duration(secondsLeft(job))} left`);
@@ -203,7 +215,7 @@
   </footer>
 </div>
 
-{#if isDragging}<div class="drop">Drop to open</div>{/if}
+{#if isDragging}<div class="drop">Drop to add</div>{/if}
 
 {#if app.dialog?.name === 'programs'}
   <ProgramsDialog />
@@ -211,6 +223,10 @@
   <UpdatesDialog />
 {:else if app.dialog?.name === 'news'}
   <NewsDialog />
+{:else if app.dialog?.name === 'templates'}
+  <TemplatesDialog id={app.dialog.id} showsOptions={app.dialog.showsOptions ?? false} />
+{:else if app.dialog?.name === 'batch' && app.batch}
+  {#key app.batch}<BatchDialog batch={app.batch} />{/key}
 {:else if app.dialog?.name === 'entries'}
   <EntriesDialog list={app.dialog.list} />
 {:else if app.dialog && project}

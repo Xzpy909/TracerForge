@@ -1,18 +1,32 @@
 <script lang="ts">
-  import { app } from '../lib/app.svelte.ts';
+  import { app, progress } from '../lib/app.svelte.ts';
+  import { splitNames } from '../lib/names.ts';
   import Icon from './Icon.svelte';
-  import JobList from './JobList.svelte';
+  import Name from './Name.svelte';
   import UpdateCard from './UpdateCard.svelte';
   import type { Opening } from '../lib/opening.svelte.ts';
   import type { Project } from '../lib/project.svelte.ts';
 
-  /** Those that are not open yet. */
-  const coming = $derived(
-    app.openings.filter(
-      ({ path, isPending, phase }) =>
-        (isPending || phase === 'failed') && !app.projects.some(({ file }) => file.path === path),
-    ),
-  );
+  /** Those that are not open yet. What becomes a job does not belong here. */
+  const coming = $derived.by(() => {
+    const isJob = (opening: Opening) =>
+      app.batches.some(({ goal, rows }) => goal !== 'edit' && rows.some((row) => row.opening === opening));
+    const waiting = app.batches
+      .filter(({ goal }) => goal === 'edit')
+      .flatMap(({ rows }) => rows.filter(({ isOpen }) => isOpen).map(({ opening }) => opening))
+      .filter((opening) => !app.openings.includes(opening));
+    return [...app.openings, ...waiting].filter(
+      (opening) =>
+        (opening.isPending || opening.phase === 'failed') &&
+        !isJob(opening) &&
+        !app.projects.some(({ file }) => file.path === opening.path),
+    );
+  });
+
+  const names = $derived(app.projects.map(({ file }) => file.name).join('\n'));
+  const parts = $derived(splitNames(names.split('\n')));
+  const jobNames = $derived(app.jobs.map(({ name }) => name).join('\n'));
+  const jobParts = $derived(splitNames(jobNames.split('\n')));
 
   function stateOf({ phase, done }: Opening): string {
     if (phase === 'waiting') return 'Waiting';
@@ -22,12 +36,20 @@
 
   function checksOf({ file }: Project): string {
     const opening = app.openings.find(({ path }) => path === file.path);
-    return opening?.phase === 'checks' ? `Checking ${opening.checked}/${opening.places}` : '';
+    if (opening?.phase !== 'checks') return '';
+    return opening.places ? `Checking ${opening.checked}/${opening.places}` : 'Not checked yet';
   }
 </script>
 
 <aside>
-  <div class="title">Files <b>{app.projects.length}</b></div>
+  <div class="title">
+    Files <b class="grow">{app.projects.length}</b>
+    {#if app.projects.length > 1}
+      <button class="link" title="Make jobs of all files, with one template" onclick={() => app.batchOpen()}>
+        Add all
+      </button>
+    {/if}
+  </div>
   <div class="files">
     {#each app.projects as project (project.id)}
       <div class={['file', { open: project === app.current }]}>
@@ -35,7 +57,7 @@
           <span class="picture" style:background-image={project.thumbnail && `url(${project.thumbnail})`}
           ></span>
           <span class="text">
-            <span class="cut">{project.file.name}</span>
+            <Name name={project.file.name} parts={parts.get(project.file.name)} />
             <span class="mono muted cut">
               {checksOf(project) || (project.jobId === null ? project.file.video.codec : 'Changing a job')}
             </span>
@@ -68,7 +90,21 @@
       </button>
     {/if}
   </div>
-  <JobList isSmall />
+  <button class="quiet now" onclick={() => (app.page = 'jobs')}>
+    {#if app.activeJob}
+      {const job = $derived(app.activeJob)}
+      <Name name={job.name} parts={jobParts.get(job.name)} title={job.target} />
+      <span class="bar"><i style:width="{progress(job) * 100}%"></i></span>
+    {/if}
+    <span class="muted">
+      {[
+        ...(app.waiting.length ? [`${app.waiting.length} waiting`] : []),
+        ...(app.coming.length ? [`${app.coming.length} to read`] : []),
+        ...(app.finished.length ? [`${app.finished.length} finished`] : []),
+      ].join(', ') || 'None yet'}
+    </span>
+  </button>
+  <span class="grow"></span>
   <UpdateCard />
 </aside>
 
@@ -101,8 +137,8 @@
   .files {
     display: flex;
     overflow: auto;
-    max-height: 60%;
-    flex: none;
+    min-height: 0;
+    flex: 0 1 auto;
     flex-direction: column;
     padding: 0 8px;
     gap: 5px;
@@ -149,6 +185,15 @@
 
   .text .mono {
     font-size: 11px;
+  }
+
+  .now {
+    display: grid;
+    flex: none;
+    padding: 6px 8px;
+    margin: 0 4px;
+    font-size: 12px;
+    text-align: left;
   }
 
   .coming {
