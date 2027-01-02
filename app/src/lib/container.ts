@@ -69,6 +69,12 @@ const LANGUAGES: [string, string][] = [
   ['vie', 'Vietnamese'],
 ];
 
+export const languageName = (code: string) => LANGUAGES.find(([known]) => known === code)?.[1] ?? code;
+
+/** Such as "Japanese or English". */
+export const languageNames = (codes: string[], word: 'and' | 'or') =>
+  codes.map(languageName).join(', ').replace(/, ([^,]*)$/, ` ${word} $1`);
+
 /** Codes and names, with one that is not on the list added. */
 export function languages(code: string): [string, string][] {
   const list = LANGUAGES.map(([code, name]): [string, string] => [code, `${name} [${code}]`]);
@@ -97,8 +103,13 @@ export function keptLanguages(file: FileInfo, tracks: Track[], kind: TrackInfo['
 }
 
 /** Keeps only some languages. A video whose sound has none of them keeps all of
-    it, because it would be silent otherwise. */
-export function keepLanguages(file: FileInfo, tracks: Track[], languages: Languages) {
+    it if nothing else is wanted, because it would be silent otherwise. */
+export function keepLanguages(
+  file: FileInfo,
+  tracks: Track[],
+  languages: Languages,
+  otherwise: 'all' | 'first' | 'none' = 'all',
+) {
   for (const kind of ['audio', 'subtitle'] as const) {
     const wanted = languages[kind];
     if (!wanted) continue;
@@ -106,8 +117,9 @@ export function keepLanguages(file: FileInfo, tracks: Track[], languages: Langua
       (_, place) => file.tracks[place].kind === kind && actions(file.tracks[place]).length,
     );
     const isFound = usable.some(({ language }) => wanted.includes(language));
-    const keepsAll = kind === 'audio' && wanted.length > 0 && !isFound;
-    for (const track of usable) track.isKept = keepsAll || wanted.includes(track.language);
+    const isMissing = kind === 'audio' && wanted.length > 0 && !isFound;
+    const spare = !isMissing ? [] : otherwise === 'all' ? usable : otherwise === 'first' ? usable.slice(0, 1) : [];
+    for (const track of usable) track.isKept = spare.includes(track) || wanted.includes(track.language);
   }
 }
 

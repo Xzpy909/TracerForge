@@ -1,7 +1,7 @@
 /* What the program offers at the first start. All of it can be changed. */
 import type { EncoderId } from './api.ts';
-import type { Languages } from './container.ts';
-import type { Values } from './encoders.ts';
+import type { Action, Languages } from './container.ts';
+import { type Values, summary } from './encoders.ts';
 
 /** An entry in a menu that people can edit. */
 export interface Entry {
@@ -33,6 +33,31 @@ export interface Template extends Entry {
   isMp4: boolean;
   keepsOrigin?: boolean;
   languages?: Languages;
+  /** What happens to a video that has no sound in those languages. */
+  withoutSound?: 'all' | 'first' | 'none';
+  /** What becomes of the sound. If not given, sound without loss becomes Opus. */
+  sound?: { action: Action; kbps: number };
+  /** Whether to cut off black bars, and to deinterlace, where a file needs it. */
+  cropsBars?: boolean;
+  deinterlaces?: boolean;
+  /** Where the files go. Next to the source if this is empty. */
+  folder?: string;
+  /** What is added to the name of the source. */
+  ending?: string;
+}
+
+export const ENDING = ' encoded';
+
+/** What a template does, in two short lines: the video, and the tracks. */
+export function describe({ encoder, values, filters, languages = {} }: Template): [string, string] {
+  const codes = (list: string[] | undefined, what: string) =>
+    list ? [list.length ? `${list.join(' + ')} ${what}` : `no ${what}`] : [];
+  const used = filters.filter(({ isOn }) => isOn).map(({ name }) => name);
+  return [
+    [summary({ encoder, values }), ...used].join(' · '),
+    [...codes(languages.audio, 'sound'), ...codes(languages.subtitle, 'subtitles')].join(', ') ||
+      'All sound and subtitles',
+  ];
 }
 
 const sorted = (values: object) => JSON.stringify(Object.entries(values).sort());

@@ -20,7 +20,10 @@ import { Previewer } from './preview.svelte.ts';
 import { Updater } from './tracers.svelte.ts';
 import { AppUpdater } from './updates.svelte.ts';
 import type { SavedProject, Session } from './session.ts';
-import { about, summary } from './jobs.ts';
+import { Batch, type Row } from './batch.svelte.ts';
+import { summary } from './encoders.ts';
+import { about } from './jobs.ts';
+import { byName } from './names.ts';
 import { type Lane, Project, newId, toChoices, toFilters } from './project.svelte.ts';
 
 const VIDEOS =
@@ -48,7 +51,9 @@ export type Dialog =
   | { name: 'programs' }
   | { name: 'updates' }
   | { name: 'news' }
-  | { name: 'entries'; list: EntryList };
+  | { name: 'entries'; list: EntryList }
+  | { name: 'templates'; id: number | null }
+  | { name: 'batch' };
 
 class App {
   page = $state<'edit' | 'jobs'>('edit');
@@ -68,6 +73,9 @@ class App {
       null,
   );
   message = $state('');
+  /** The one whose window is open, and all whose files are not jobs yet. */
+  batch = $state.raw<Batch | null>(null);
+  batches = $state.raw<Batch[]>([]);
 
   view = $state<'source' | 'filtered' | 'split'>('filtered');
   isFit = $state(true);
@@ -184,6 +192,12 @@ class App {
     if (paths) await this.openFiles(paths);
   }
 
+  /** Asks for a folder, and adds all videos in it. */
+  async browseFolder() {
+    const folder = await open({ directory: true });
+    if (folder) await this.openFiles(await api.filesIn(folder));
+  }
+
   /** Asks for files with sound or subtitles, and adds them. */
   async browseTracks(project: Project, kind: Kind) {
     const { name, extensions } = KINDS[kind];
@@ -210,13 +224,147 @@ class App {
       const extension = path.split('.').pop()?.toLowerCase() ?? '';
       return (['audio', 'subtitle'] as const).find((kind) => KINDS[kind].extensions.includes(extension));
     };
-    await this.#openVideos(paths.filter((path) => !kindOf(path)));
+    const videos = paths.filter((path) => !kindOf(path));
+    // On the Jobs page, nobody wants to edit.
+    const isBatch = videos.length > 1 || (videos.length > 0 && this.page === 'jobs');
+    if (isBatch) return this.addBatch(videos, paths.filter((path) => kindOf(path)));
+    await this.#openVideos(videos);
     for (const kind of ['audio', 'subtitle'] as const) {
       const added = paths.filter((path) => kindOf(path) === kind);
       if (!added.length) continue;
       if (this.current) await this.addTracks(this.current, kind, added);
       else this.message = 'Open a video first, then add its sound and subtitles.';
     }
+  }
+
+  /** Shows the window that asks what to do with some videos, and reads them. */
+  async addBatch(videos: string[], others: string[] = []) {
+    const batch = new Batch(
+      videos.toSorted(byName).map((path) => new Opening(path)),
+      this.templates.find(({ id }) => id === this.template) ?? this.templates[0],
+      others,
+    );
+    this.batch = batch;
+    this.dialog = { name: 'batch' };
+    this.batches = [...this.batches, batch];
+    await this.readBatch(batch);
+  }
+
+  /** Reads the files that are wanted, one after the other. */
+  async readBatch(batch: Batch) {
+    if (batch.isReading) return;
+    batch.isReading = true;
+    while (this.batches.includes(batch)) {
+      const row = batch.rows.find(({ isOn, opening }) => isOn && opening.phase === 'waiting');
+      if (!row) break;
+      await this.#readRow(batch, row);
+      await this.#addReady(batch);
+    }
+    batch.isReading = false;
+  }
+
+  /** The same for files that are open. Their settings stay, unless a template is chosen. */
+  batchOpen() {
+    const projects = this.projects.filter(({ jobId }) => jobId === null);
+    const batch = new Batch(projects.map(({ file }) => new Opening(file.path)), null, []);
+    batch.rows.forEach((row, place) => {
+      row.project = projects[place];
+      row.opening.phase = 'done';
+    });
+    this.batch = batch;
+    this.batches = [...this.batches, batch];
+    this.dialog = { name: 'batch' };
+  }
+
+  async #readRow(batch: Batch, row: Row) {
+    const { opening } = row;
+    this.openings = [...this.openings, opening];
+    opening.phase = 'contents';
+    try {
+      const project = new Project(await api.openFile(opening.path), batch.template ?? firstTemplates()[0]);
+      const own = batch.filesFor(opening.path);
+      for (const kind of ['audio', 'subtitle'] as const) {
+        const mine = own.filter((path) => KINDS[kind].extensions.includes(path.split('.').pop()?.toLowerCase() ?? ''));
+        await this.addTracks(project, kind, mine);
+      }
+      batch.apply(project);
+      row.isThere = await api.exists(project.targetFile);
+      row.project = project;
+      opening.phase = 'checks';
+      // The next file need not wait for this.
+      void this.#examine(project, opening).then(() => this.#addReady(batch));
+    } catch (error) {
+      opening.fail(String(error));
+    }
+    this.openings = this.openings.filter((other) => other !== opening);
+  }
+
+  /** Makes jobs of those that are ready, once the user has said so. */
+  async #addReady(batch: Batch) {
+    if (batch.opensFiles) return this.#openReady(batch);
+    if (!batch.isConfirmed) return;
+    for (const row of batch.rows) {
+      if (!row.project || row.isAdded || !row.isOn || row.opening.phase !== 'done') continue;
+      row.isAdded = true;
+      if (row.isSkipped || row.problem) continue;
+      await this.#queue(row.project, row.isThere && batch.whenThere === 'replace', null, row.notes);
+      this.projects = this.projects.filter((project) => project !== row.project);
+      if (batch.isStarted && !this.isRunning) await api.queueRun(true);
+      await this.refresh();
+    }
+    if (!batch.rows.every((row) => row.isAdded || !row.isOn || row.opening.phase === 'failed')) return;
+    this.batches = this.batches.filter((other) => other !== batch);
+    // Its window is gone, so nobody would know.
+    const [lost, ...others] = batch.rows.filter(({ isOn, problem }) => isOn && problem);
+    if (lost) this.message = `${lost.opening.name}: ${lost.problem}${others.length ? `, and ${others.length} more` : ''}`;
+  }
+
+  #openReady(batch: Batch) {
+    for (const row of batch.rows) {
+      if (!row.project || row.isAdded || !row.isOn) continue;
+      row.isAdded = true;
+      this.projects.push(row.project);
+      if (!this.current || this.page === 'jobs') this.select(row.project);
+    }
+    if (!batch.rows.every((row) => row.isAdded || !row.isOn || row.opening.phase === 'failed')) return;
+    this.batches = this.batches.filter((other) => other !== batch);
+  }
+
+  /** Files of confirmed batches that are not in the list of jobs yet. */
+  coming = $derived(
+    this.batches.filter(({ isConfirmed }) => isConfirmed).flatMap(({ rows }) => rows.filter((row) => row.isOn && !row.isAdded)),
+  );
+
+  stopComing() {
+    for (const { opening } of this.coming) if (opening.isReading) void api.stopOpening(opening.path);
+    this.batches = this.batches.filter(({ isConfirmed }) => !isConfirmed);
+  }
+
+  async confirmBatch(isStarted: boolean) {
+    const { batch } = this;
+    if (!batch) return;
+    batch.isStarted = isStarted;
+    batch.isConfirmed = true;
+    if (batch.template) this.template = batch.template.id;
+    this.batch = null;
+    this.dialog = null;
+    this.current = this.projects.find((project) => !batch.rows.some((row) => row.project === project)) ?? null;
+    this.page = 'jobs';
+    await this.#addReady(batch);
+  }
+
+  /** Leaves the window. The files can be opened instead, to be edited one by one. */
+  async leaveBatch(opensFiles: boolean) {
+    const { batch } = this;
+    if (!batch) return;
+    this.batch = null;
+    this.dialog = null;
+    if (opensFiles) {
+      batch.opensFiles = true;
+      return this.#addReady(batch);
+    }
+    this.batches = this.batches.filter((other) => other !== batch);
+    for (const { opening } of batch.rows) if (opening.isReading) void api.stopOpening(opening.path);
   }
 
   async #openVideos(paths: string[]) {
@@ -329,6 +477,7 @@ class App {
       const { bars, fields } = await api.examine(path, script, video.samples);
       project.bars = bars;
       project.fields = fields;
+      project.adapt();
     } catch {
       // The preview shows what is wrong.
     }
@@ -403,6 +552,7 @@ class App {
     } else if (list === 'filterPresets') {
       this.filterPresets.push({ id, group: '', name: 'New preset', filters });
     } else {
+      const old = project.template;
       const { isMp4, keepsOrigin } = project.container;
       const { file, tracks } = project;
       const languages: Languages = {};
@@ -413,10 +563,24 @@ class App {
       }
       const name = 'New template';
       const container = { isMp4, keepsOrigin, languages };
-      this.templates.push({ id, group: '', name, encoder, values, filters, ...container });
+      this.templates.push({ ...old, id, group: '', name, encoder, values, filters, ...container });
       this.template = id;
+      this.dialog = { name: 'templates', id };
+      return;
     }
     this.dialog = { name: 'entries', list };
+  }
+
+  /** Puts the encoder and the filters of the open file in its template. */
+  saveTemplate() {
+    const { current: project } = this;
+    const template = this.templates.find(({ id }) => id === project?.template?.id);
+    if (!project || !template) return;
+    template.encoder = project.encoder;
+    template.values = { ...project.values };
+    template.filters = toChoices(project.filters);
+    template.isMp4 = project.container.isMp4;
+    project.template = $state.snapshot(template) as Template;
   }
 
   entries(list: EntryList): Entry[] {
@@ -425,18 +589,25 @@ class App {
 
   /* Jobs */
 
-  async addJob(overwrite: boolean, isStarted: boolean, replaces: number | null = null) {
-    const project = this.current;
-    if (!project) return;
+  async #queue(project: Project, overwrite: boolean, replaces: number | null, notes: string[] = []) {
     const source: JobSource = {
       frames: project.file.video.frames,
       fps: project.fps,
       summary: summary(project),
       facts: about(project),
+      template: project.templateName,
+      notes,
       saved: { ...project.saved, jobId: null },
     };
     const id = await api.queueAdd(project.job(overwrite), source, replaces);
     this.jobSources.set(id, source);
+    return id;
+  }
+
+  async addJob(overwrite: boolean, isStarted: boolean, replaces: number | null = null) {
+    const project = this.current;
+    if (!project) return;
+    const id = await this.#queue(project, overwrite, replaces);
     if (isStarted) await api.queueRun(true);
     await this.refresh();
     if (!isStarted && replaces === null) return;

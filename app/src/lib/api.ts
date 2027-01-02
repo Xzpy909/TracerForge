@@ -196,6 +196,10 @@ export interface JobSource {
   /** The encoder and its main settings, in a few words. */
   summary?: string;
   facts?: [string, string][];
+  /** The name of the template. */
+  template?: string;
+  /** What is different from other files with that template. */
+  notes?: string[];
   /** All that was set, to change it again. */
   saved?: SavedProject;
 }
@@ -241,6 +245,8 @@ export const openSubtitles = (path: string) =>
 /** Describes the sound in a file. */
 export const openSound = (path: string) => invoke<TrackInfo[]>('open_sound', { path });
 export const firstFiles = () => invoke<string[]>('first_files');
+/** The videos in a folder. */
+export const filesIn = (folder: string) => invoke<string[]>('files_in', { folder });
 export const exists = (path: string) => invoke<boolean>('exists', { path });
 
 /** The size of a file in bytes, or null if it is not there. */

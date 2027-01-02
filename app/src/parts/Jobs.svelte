@@ -1,6 +1,6 @@
 <script lang="ts">
   import { type Plan, jobPicture, jobText } from '../lib/api.ts';
-  import { app, isOver, progress, secondsLeft } from '../lib/app.svelte.ts';
+  import { app, isOver, secondsLeft } from '../lib/app.svelte.ts';
   import { clock, duration, fileSize } from '../lib/format.ts';
   import { plain, styled } from '../lib/terminal.ts';
   import JobList from './JobList.svelte';
@@ -50,23 +50,20 @@
     return () => (isWanted = false);
   });
 
+  /** What the output of the encoder does not say, or not at a glance. */
   const stats = $derived.by((): [string, string][] => {
     if (!job) return [];
-    const { frames, allFrames, speed, frameRate, bytes, seconds, phase } = job;
+    const { frames, allFrames, speed, bytes, seconds, phase, pass, passes } = job;
     // A first pass may write no video.
     const isKnown = frames > 0 && bytes > 0;
-    const length = frames / frameRate;
-    const rate = isKnown ? `${Math.round((bytes * 8) / length / 1000)} kb/s` : '–';
     const guess = (bytes / frames) * allFrames;
-    const size = phase === 'encoding' && isKnown ? `${fileSize(bytes)} of about ${fileSize(guess)}` : fileSize(bytes);
-    const left = isOver(job) ? '–' : phase !== 'encoding' ? '–' : app.isRunning ? duration(secondsLeft(job)) : 'Paused';
+    const size = phase === 'encoding' && isKnown ? `about ${fileSize(guess)}` : bytes ? fileSize(bytes) : '–';
+    if (isOver(job)) return [['Size', size], ['Took', clock(seconds)]];
+    const left = phase !== 'encoding' ? '–' : app.isRunning ? duration(secondsLeft(job)) : 'Paused';
     return [
-      ['Frames', allFrames ? `${frames} / ${allFrames}` : '–'],
-      ...(job.passes > 1 ? [['Pass', `${job.pass} of ${job.passes}`] as [string, string]] : []),
-      ['Speed', speed ? `${speed.toFixed(1)} fps (${(speed / frameRate).toFixed(2)}×)` : '–'],
-      ['Bitrate', rate],
-      [phase === 'done' ? 'File' : 'Size', bytes ? size : '–'],
-      ['Elapsed', clock(seconds)],
+      ...(passes > 1 ? [['Pass', `${pass} of ${passes}`] as [string, string]] : []),
+      ['Speed', speed ? `${speed.toFixed(1)} fps` : '–'],
+      ['Size', size],
       ['Left', left],
     ];
   });
@@ -89,7 +86,7 @@
 </script>
 
 <div class="page">
-  <aside>
+  <section class="jobs">
     <header>
       <b class="grow">Jobs</b>
       {#if app.hasWork}
@@ -103,16 +100,17 @@
       <div class="plan">
         {#if app.activeJob}
           <label>
-            <span class="grow">Pause after this job</span>
             <input
               type="checkbox"
               checked={app.plan.stopsAfterJob}
               onchange={(event) => app.setPlan({ stopsAfterJob: event.currentTarget.checked })}
             />
+            Pause after this job
           </label>
         {/if}
+        <span class="grow"></span>
         <label>
-          <span class="grow">When all are done</span>
+          When all are done
           <select
             value={app.plan.whenDone}
             onchange={(event) => app.setPlan({ whenDone: event.currentTarget.value as Plan['whenDone'] })}
@@ -122,58 +120,47 @@
         </label>
       </div>
     {/if}
-    <UpdateCard />
-  </aside>
+    {#if app.releases.phase !== 'nothing' && !app.releases.isHidden}<UpdateCard />{/if}
+  </section>
 
   {#if job && isWaiting}
     <main>
-      <section>
-        <div class="facts">
-          <div class="head">
-            <b class="cut grow" title={job.target}>{job.name}</b>
-            <button onclick={() => app.editJob(job.id)}>Edit</button>
-          </div>
-          <p class="muted">
-            {job.isOn ? 'Waiting' : 'Switched off, so it is skipped'}
-          </p>
-          <dl>
-            <div><dt>Encoder</dt><dd class="mono">{source?.summary}</dd></div>
-            {#each source?.facts ?? [] as [name, value] (name)}
-              <div><dt>{name}</dt><dd class="mono">{value}</dd></div>
-            {/each}
-          </dl>
+      <div class="facts">
+        <div class="head">
+          <b class="grow whole">{job.name}</b>
+          <button onclick={() => app.editJob(job.id)}>Edit</button>
         </div>
-      </section>
+        {#if !job.isOn}<p class="muted">Switched off, so it is skipped.</p>{/if}
+        {#each source?.notes ?? [] as note (note)}<p class="warm">{note}</p>{/each}
+        <dl class="lines">
+          {#if source?.template}<div><dt>Template</dt><dd>{source.template}</dd></div>{/if}
+          <div><dt>Encoder</dt><dd>{source?.summary}</dd></div>
+          {#each source?.facts ?? [] as [name, value] (name)}
+            <div><dt>{name}</dt><dd class="whole">{value}</dd></div>
+          {/each}
+        </dl>
+      </div>
     </main>
   {:else if job}
     <main>
-      <section>
-        <div class="now">
-          <div class="picture">
-            {#if picture}<Picture image={picture} />{/if}
-          </div>
-          <div class="mono muted">
-            {#if source}
-              <span class="at">{clock(job.sourceFrame / source.fps)}</span>
-              of {clock(source.frames / source.fps)}
-            {/if}
-          </div>
+      <div class="picture">
+        {#if picture}<Picture image={picture} />{/if}
+        {#if source && !isOver(job)}
+          <span class="mono at">{clock(job.sourceFrame / source.fps)} of {clock(source.frames / source.fps)}</span>
+        {/if}
+      </div>
+      <div class="facts">
+        <div class="head">
+          <b class="grow whole">{job.name}</b>
+          {#if isOver(job)}<button onclick={() => app.runAgain([job.id])}>Run again</button>{/if}
         </div>
-        <div class="facts">
-          <div class="head">
-            <b class="cut grow" title={job.target}>{job.name}</b>
-            {#if isOver(job)}<button onclick={() => app.runAgain([job.id])}>Run again</button>{/if}
-            <span class="mono percent">{(progress(job) * 100).toFixed(1)}%</span>
-          </div>
-          <div class="bar"><i style:width="{progress(job) * 100}%"></i></div>
-          <dl>
-            {#each stats as [name, value] (name)}
-              <div><dt>{name}</dt><dd class="mono">{value}</dd></div>
-            {/each}
-          </dl>
-          {#if job.error}<p class="error selectable">{job.error}</p>{/if}
-        </div>
-      </section>
+        <dl>
+          {#each stats as [name, value] (name)}
+            <div><dt>{name}</dt><dd class="mono">{value}</dd></div>
+          {/each}
+        </dl>
+        {#if job.error}<p class="error selectable">{job.error}</p>{/if}
+      </div>
       <div class="bar-output">
         <span class="grow">Encoder output</span>
         <button class="link" onclick={copy}>{hasCopied ? 'Copied' : 'Copy'}</button>
@@ -191,75 +178,58 @@
     display: grid;
     min-height: 0;
     grid-column: 1 / -1;
-    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.3fr) minmax(360px, 1fr);
   }
 
-  aside,
+  .jobs,
   main {
     display: flex;
+    min-width: 0;
     min-height: 0;
     flex-direction: column;
   }
 
-  aside {
+  .jobs {
     border-right: 1px solid var(--line);
     background: var(--panel);
   }
 
   header {
     display: flex;
-    min-height: 50px;
+    min-height: 48px;
     align-items: center;
-    padding: 0 12px;
+    padding: 0 12px 0 18px;
   }
 
   .plan {
-    display: grid;
-    padding: 6px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    padding: 6px 12px 6px 18px;
     border-top: 1px solid var(--line);
+    gap: 0 20px;
   }
 
   .plan label {
     display: flex;
     min-height: 34px;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
   }
 
   .plan select {
     width: 150px;
   }
 
-  .head button {
-    font-size: 13px;
-  }
-
-  .facts p {
-    margin: 4px 0 14px;
-  }
-
   main {
     background: #161618;
   }
 
-  section {
-    display: flex;
-    padding: 14px 18px 12px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
-    gap: 20px;
-  }
-
-  .now {
-    width: min(340px, 36%);
-    flex: none;
-  }
-
   .picture {
+    position: relative;
     display: grid;
     overflow: hidden;
-    border-radius: 8px;
-    margin-bottom: 6px;
+    max-height: 36vh;
+    flex: none;
     aspect-ratio: 16 / 9;
     background: #0f0f10;
   }
@@ -269,45 +239,44 @@
   }
 
   .at {
-    color: #e6e6e6;
+    position: absolute;
+    bottom: 8px;
+    left: 10px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    background: rgb(14 14 17 / 75%);
   }
 
   .facts {
-    min-width: 0;
-    flex: 1;
+    flex: none;
+    padding: 13px 18px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
   }
 
   .head {
     display: flex;
-    align-items: baseline;
-    font-size: 15px;
-    gap: 12px;
+    align-items: flex-start;
+    gap: 14px;
   }
 
-  .percent {
-    font-size: 20px;
-    font-weight: 600;
+  .whole {
+    overflow-wrap: anywhere;
   }
 
-  .bar {
-    overflow: hidden;
-    height: 6px;
-    border-radius: 3px;
-    margin: 11px 0 13px;
-    background: #131314;
+  .facts p {
+    margin: 6px 0 0;
   }
 
-  .bar i {
-    display: block;
-    height: 6px;
-    background: #d4d4d8;
+  .warm {
+    color: var(--warm);
   }
 
   dl {
     display: flex;
     flex-wrap: wrap;
-    margin: 0;
-    gap: 12px 30px;
+    margin: 10px 0 0;
+    gap: 8px 28px;
   }
 
   dt {
@@ -316,8 +285,19 @@
   }
 
   dd {
+    min-width: 0;
     margin: 0;
-    font-size: 13px;
+  }
+
+  .lines {
+    display: grid;
+    gap: 7px;
+  }
+
+  .lines div {
+    display: grid;
+    grid-template-columns: 78px minmax(0, 1fr);
+    align-items: baseline;
   }
 
   .error {

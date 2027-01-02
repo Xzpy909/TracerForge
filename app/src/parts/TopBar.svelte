@@ -6,8 +6,16 @@
   import Icon from './Icon.svelte';
 
   const project = $derived(app.current);
-  const template = $derived(app.templates.find(({ id }) => id === app.template));
+  const template = $derived(project?.template ?? app.templates.find(({ id }) => id === app.template));
+  const isChanged = $derived(project?.templateName.endsWith(', changed') ?? false);
+
+  const openItems = (): MenuItem[] => [
+    { text: 'Files', run: () => void app.browse() },
+    { text: 'Folder', run: () => void app.browseFolder() },
+  ];
   const left = $derived(app.waiting.filter((job) => job.isOn).length + (app.activeJob ? 1 : 0));
+
+  const current = $derived(template?.id);
 
   const templateItems = (): MenuItem[] => [
     ...grouped(
@@ -15,18 +23,23 @@
         path: template.group ? [template.group] : [],
         item: {
           text: template.name,
-          isTicked: template.id === app.template,
+          isTicked: template.id === current,
           run: () => app.pickTemplate(template),
         },
       })),
     ),
     {
-      text: 'Save current',
+      text: `Save in ${template?.name ?? 'it'}`,
       hasLine: true,
+      isDisabled: !isChanged,
+      run: () => app.saveTemplate(),
+    },
+    {
+      text: 'Save as new',
       isDisabled: !project,
       run: () => app.keep('templates'),
     },
-    { text: 'Edit templates', run: () => (app.dialog = { name: 'entries', list: 'templates' }) },
+    { text: 'Edit templates', run: () => (app.dialog = { name: 'templates', id: current ?? null }) },
   ];
 
   const toolItems = (): MenuItem[] => [
@@ -67,10 +80,10 @@
       Jobs <span class="mono">{left || ''}</span>
     </button>
   </div>
+  <button class="quiet" onclick={(event) => app.showMenu(event, openItems)}>Open</button>
   {#if app.page === 'edit'}
-    <button class="quiet" onclick={() => app.browse()}>Open file</button>
     <button class="quiet" onclick={(event) => app.showMenu(event, templateItems)}>
-      Template: {template?.name ?? 'None'}
+      Template: {template?.name ?? 'None'}{isChanged ? ', changed' : ''}
     </button>
     {#if project}
       <span class="separator"></span>

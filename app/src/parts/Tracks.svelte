@@ -66,7 +66,7 @@
     }));
     const isRemembered = app.remembersLanguages(kind);
     const remember: MenuItem = {
-      text: 'Use for new files',
+      text: `Save in ${app.templates.find(({ id }) => id === app.template)?.name ?? 'template'}`,
       hasLine: true,
       isTicked: isRemembered,
       isDisabled: !app.templates.some(({ id }) => id === app.template),
