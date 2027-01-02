@@ -233,6 +233,31 @@ fn exists(path: PathBuf) -> bool {
     path.exists()
 }
 
+/// Puts the files of each folder in its place.
+#[tauri::command]
+async fn files_in(app: AppHandle, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    away(app, move |_| list_files(paths)).await
+}
+
+fn list_files(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for path in paths {
+        if !path.is_dir() {
+            files.push(path);
+            continue;
+        }
+        let text = |error: std::io::Error| format!("{}: {error}", path.display());
+        for entry in fs::read_dir(&path).map_err(text)? {
+            let file = entry.map_err(text)?.path();
+            let name = file.file_name().unwrap_or_default();
+            if file.is_file() && !name.to_string_lossy().starts_with('.') {
+                files.push(file);
+            }
+        }
+    }
+    Ok(files)
+}
+
 #[tauri::command]
 fn size_of_file(path: PathBuf) -> Option<u64> {
     std::fs::metadata(path).ok().map(|facts| facts.len())
@@ -259,6 +284,12 @@ fn queue_load(app: State<App>) -> Vec<(u64, serde_json::Value)> {
 #[tauri::command]
 fn queue_run(app: State<App>, is_running: bool) {
     app.queue.run(is_running);
+}
+
+/// Whether the window is going to add more jobs by itself.
+#[tauri::command]
+fn queue_expect(app: State<App>, expects_more: bool) {
+    app.queue.expect(expects_more);
 }
 
 #[tauri::command]
@@ -687,13 +718,13 @@ fn open_release_page() -> Result<(), String> {
     opener::open_browser(release::PAGE).map_err(|error| error.to_string())
 }
 
-/// The files that the program was started with.
+/// The files and folders that the program was started with.
 #[tauri::command]
 fn first_files() -> Vec<String> {
     let files = env::args_os()
         .skip(1)
         .map(PathBuf::from)
-        .filter(|path| path.is_file());
+        .filter(|path| path.exists());
     files
         .map(|path| path.to_string_lossy().into_owned())
         .collect()
@@ -788,10 +819,12 @@ fn main() {
             preview_frame,
             examine,
             exists,
+            files_in,
             size_of_file,
             queue_add,
             queue_load,
             queue_run,
+            queue_expect,
             queue_remove,
             queue_restore,
             queue_order,

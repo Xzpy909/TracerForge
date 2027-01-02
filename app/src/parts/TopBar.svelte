@@ -6,8 +6,9 @@
   import Icon from './Icon.svelte';
 
   const project = $derived(app.current);
-  const template = $derived(project?.template ?? app.templates.find(({ id }) => id === app.template));
-  const isChanged = $derived(project?.templateName.endsWith(', changed') ?? false);
+  /** What the open file uses, or what the next one is going to use. */
+  const template = $derived(project ? app.ownTemplate : app.templates.find(({ id }) => id === app.template));
+  const isChanged = $derived(project?.isChanged ?? false);
 
   const openItems = (): MenuItem[] => [
     { text: 'Files', run: () => void app.browse() },
@@ -15,23 +16,21 @@
   ];
   const left = $derived(app.waiting.filter((job) => job.isOn).length + (app.activeJob ? 1 : 0));
 
-  const current = $derived(template?.id);
-
   const templateItems = (): MenuItem[] => [
     ...grouped(
-      app.templates.map((template) => ({
-        path: template.group ? [template.group] : [],
+      app.templates.map((other) => ({
+        path: other.group ? [other.group] : [],
         item: {
-          text: template.name,
-          isTicked: template.id === current,
-          run: () => app.pickTemplate(template),
+          text: other.name,
+          isTicked: other.id === template?.id,
+          run: () => app.pickTemplate(other),
         },
       })),
     ),
     {
-      text: `Save in ${template?.name ?? 'it'}`,
+      text: template ? `Save in ${template.name}` : 'Save',
       hasLine: true,
-      isDisabled: !isChanged,
+      isDisabled: !template || !isChanged,
       run: () => app.saveTemplate(),
     },
     {
@@ -39,10 +38,11 @@
       isDisabled: !project,
       run: () => app.keep('templates'),
     },
-    { text: 'Edit templates', run: () => (app.dialog = { name: 'templates', id: current ?? null }) },
+    { text: 'Edit templates', run: () => (app.dialog = { name: 'templates', id: template?.id ?? null }) },
   ];
 
   const toolItems = (): MenuItem[] => [
+    { text: 'Templates', run: () => (app.dialog = { name: 'templates', id: null }) },
     { text: 'Programs', run: () => (app.dialog = { name: 'programs' }) },
     { text: 'Updates', run: () => (app.dialog = { name: 'updates' }) },
     { text: 'Thumbnail sheet', note: 'Later', isDisabled: true, hasLine: true },
@@ -83,7 +83,7 @@
   <button class="quiet" onclick={(event) => app.showMenu(event, openItems)}>Open</button>
   {#if app.page === 'edit'}
     <button class="quiet" onclick={(event) => app.showMenu(event, templateItems)}>
-      Template: {template?.name ?? 'None'}{isChanged ? ', changed' : ''}
+      Template: {project ? app.templateName(project) || 'None' : (template?.name ?? 'None')}
     </button>
     {#if project}
       <span class="separator"></span>

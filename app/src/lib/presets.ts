@@ -46,8 +46,6 @@ export interface Template extends Entry {
   ending?: string;
 }
 
-export const ENDING = ' encoded';
-
 /** What a template does, in two short lines: the video, and the tracks. */
 export function describe({ encoder, values, filters, languages = {} }: Template): [string, string] {
   const codes = (list: string[] | undefined, what: string) =>

@@ -22,9 +22,13 @@
 
   span > span {
     overflow: hidden;
-    flex: 0 0.001 auto;
+    flex: none;
     text-overflow: ellipsis;
     white-space: pre;
+  }
+
+  .own {
+    max-width: 100%;
   }
 
   .same {
@@ -32,6 +36,7 @@
   }
 
   .marked {
+    max-width: calc(100% - 30px);
     font-weight: 600;
   }
 

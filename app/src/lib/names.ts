@@ -18,6 +18,14 @@ function shared(a: string[], b: string[]): number {
   return count;
 }
 
+/** The place of an episode number in a name that has no others like it. A year or a number in
+    a title is not one. */
+const episodeIn = (words: string[]) =>
+  words.findIndex(
+    (word, i) =>
+      i > 0 && (/^s\d+e\d+/i.test(word) || (words[i - 2] === '-' && /^\d{1,3}(v\d)?$/i.test(word))),
+  );
+
 const lengthOf = (words: string[]) => words.reduce((sum, word) => sum + word.length, 0);
 
 /** Finds what tells each name from the ones that are like it. */
@@ -32,7 +40,12 @@ export function splitNames(names: string[]): Map<string, NameParts> {
         .filter((other) => other.name !== name)
         .map((other) => ({ words: other.words, start: shared(words, other.words) }));
       const longest = length(Math.max(0, ...others.map(({ start }) => start)));
-      if (longest < LEAST) return [name, ['', name, '']];
+      if (longest < LEAST) {
+        const place = episodeIn(words);
+        if (place < 0) return [name, ['', name, '']];
+        const after = words.slice(place + 1).join('');
+        return [name, [words.slice(0, place).join(''), words[place], after]];
+      }
       const family = others.filter(({ start }) => length(start) >= longest / 2);
       let start = Math.min(...family.map(({ start }) => start));
       // The parts of one episode share its number, but it has to stay in view.

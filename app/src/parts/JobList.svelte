@@ -229,7 +229,7 @@
     <div class="coming">
       <span class="mono">+{app.coming.length}</span>
       <span class="grow muted cut">{reading ? `Reading ${reading.opening.name}` : 'Waiting to be read'}</span>
-      <button class="link" onclick={() => app.stopComing()}>Cancel</button>
+      <button class="link" title="Do not add them" onclick={() => app.stopComing()}>Cancel</button>
     </div>
   {/if}
   {#if app.finished.length}

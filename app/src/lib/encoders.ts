@@ -381,6 +381,9 @@ export function withTenBits(encoder: EncoderId, values: Values): Values {
   return withValue(encoder, values, findOption(encoder, key), encoder === 'av1' ? 2 : 1);
 }
 
+/** The programs that do the work. */
+export const PROGRAMS = { av1: 'av1enc', x264: 'x264', x265: 'x265' } as const;
+
 const SHORT_NAMES: Record<EncoderId, string> = { av1: 'AV1', x264: 'x264', x265: 'x265' };
 
 /** The encoder and its first setting, such as "AV1 · Quality 90". */

@@ -66,10 +66,10 @@
     }));
     const isRemembered = app.remembersLanguages(kind);
     const remember: MenuItem = {
-      text: `Save in ${app.templates.find(({ id }) => id === app.template)?.name ?? 'template'}`,
+      text: app.ownTemplate ? `Save in ${app.ownTemplate.name}` : 'Save in template',
       hasLine: true,
       isTicked: isRemembered,
-      isDisabled: !app.templates.some(({ id }) => id === app.template),
+      isDisabled: !app.ownTemplate,
       staysOpen: true,
       run: () => app.rememberLanguages(kind, !isRemembered),
     };

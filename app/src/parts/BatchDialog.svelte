@@ -2,11 +2,11 @@
   /* Asks once what to do with several videos. */
   import { open } from '@tauri-apps/plugin-dialog';
   import { app } from '../lib/app.svelte.ts';
-  import type { Batch, Row, WhenThere } from '../lib/batch.svelte.ts';
-  import { keptLanguages } from '../lib/container.ts';
+  import type { Batch } from '../lib/batch.svelte.ts';
+  import { PROGRAMS } from '../lib/encoders.ts';
   import { splitNames } from '../lib/names.ts';
+  import BatchRow from './BatchRow.svelte';
   import Dialog from './Dialog.svelte';
-  import Name from './Name.svelte';
   import TemplateList from './TemplateList.svelte';
 
   const props: { batch: Batch } = $props();
@@ -20,13 +20,12 @@
   const isReading = $derived(batch.read < batch.rows.length);
   const videos = (count: number) => `${count} ${count === 1 ? 'video' : 'videos'}`;
 
-  const kept = ({ project }: Row, kind: 'audio' | 'subtitle') =>
-    project ? keptLanguages(project.file, project.tracks, kind).join(' ') || '–' : '';
-
-  function stateOf({ opening }: Row): string {
-    if (opening.phase === 'waiting') return '';
-    return opening.phase === 'frames' ? `Reading ${Math.floor(opening.done * 100)}%` : 'Reading';
-  }
+  /** A program that the jobs need, but that is not there. */
+  const missing = $derived.by(() => {
+    const encoders = batch.template ? [batch.template.encoder] : batch.chosen.flatMap(({ project }) => project?.encoder ?? []);
+    return encoders.map((encoder) => PROGRAMS[encoder]).find((program) => app.programs && !app.programs[program]);
+  });
+  const isBlocked = $derived(!count || missing !== undefined);
 
   const shownFolder = $derived(batch.folder || 'Next to each video');
 
@@ -44,10 +43,10 @@
   {/snippet}
   <div class="body">
     <aside>
-      <div class="muted title">Template for all of them</div>
+      <div class="muted title">{batch.rows.length > 1 ? 'Template for all of them' : 'Template'}</div>
       <TemplateList
         chosen={batch.template?.id ?? null}
-        other={batch.isOpen ? ['As they are', 'Each file keeps what you have set for it'] : undefined}
+        other={batch.wereOpen ? ['As they are', 'Each file keeps what you have set for it'] : undefined}
         onchoose={(template) => batch.choose(template)}
       />
       <button
@@ -58,7 +57,7 @@
       </button>
     </aside>
     <div class="files">
-      <div class="line top muted">
+      <div class="top muted">
         <input
           type="checkbox"
           aria-label="Add all"
@@ -74,36 +73,14 @@
       </div>
       <div class="rows">
         {#each batch.rows as row (row.opening.path)}
-          {const { opening, project, problem, notes } = $derived(row)}
-          <label class={['line', { off: !row.isOn || problem || row.isSkipped }]}>
-            <input
-              type="checkbox"
-              checked={row.isOn && !problem}
-              disabled={Boolean(problem)}
-              onchange={(event) => {
-                row.isOn = event.currentTarget.checked;
-                void app.readBatch(batch);
-              }}
-            />
-            <span class="what">
-              <Name name={opening.name} parts={parts.get(opening.name)} title={opening.path} />
-              {#if problem}<span class="bad">{problem}</span>
-              {:else if notes.length || row.isThere || row.extras}
-                <span class="notes">
-                  {#each notes as note (note)}<span>{note}</span>{/each}
-                  {#if row.isThere}
-                    <span>{row.isSkipped ? 'Encoded already, skipped' : 'Replaces the encoded file'}</span>
-                  {/if}
-                  {#if row.extras}<span class="muted">+ {row.extras} {row.extras === 1 ? 'file' : 'files'} with the same name</span>{/if}
-                </span>
-              {/if}
-            </span>
-            {#if project}
-              <span class="mono cut" title={kept(row, 'audio')}>{kept(row, 'audio')}</span>
-              <span class="mono cut" title={kept(row, 'subtitle')}>{kept(row, 'subtitle')}</span>
-            {:else if !problem}<span class="mono muted reading">{stateOf(row)}</span>{/if}
-          </label>
+          <BatchRow {batch} {row} parts={parts.get(row.opening.name)} />
         {/each}
+        {#if batch.unmatched}
+          <p class="muted">
+            {batch.unmatched === 1 ? 'One more file has' : `${batch.unmatched} more files have`} sound or subtitles, but not the
+            name of a video here, so {batch.unmatched === 1 ? 'it is' : 'they are'} left out.
+          </p>
+        {/if}
       </div>
       {#if batch.template}
         <div class="target">
@@ -121,31 +98,34 @@
             value={batch.ending}
             onchange={(event) => batch.setTarget(batch.folder, event.currentTarget.value)}
           />
-          {#if batch.there.length}
-            <span class="muted">If it exists</span>
-            <select bind:value={() => batch.whenThere, (value: WhenThere) => (batch.whenThere = value)}>
-              <option value="skip">Skip the video</option>
-              <option value="replace">Replace the file</option>
-            </select>
-          {/if}
+        </div>
+      {/if}
+      {#if batch.hasThere}
+        <div class="target">
+          <span class="muted">If it exists</span>
+          <select aria-label="If the new file exists" bind:value={batch.whenThere}>
+            <option value="skip">Skip the video</option>
+            <option value="replace">Replace the file</option>
+          </select>
         </div>
       {/if}
     </div>
   </div>
   <footer>
-    <button onclick={() => app.leaveBatch(false)}>Cancel</button>
-    {#if !batch.isOpen}
-      <button class="quiet" title="Open them on the Edit page instead" onclick={() => app.leaveBatch(true)}>
+    <button onclick={() => void app.leaveBatch(false)}>Cancel</button>
+    {#if !batch.wereOpen}
+      <button class="quiet" title="Open them on the Edit page instead" onclick={() => void app.leaveBatch(true)}>
         Open to edit
       </button>
     {/if}
     <span class="grow"></span>
+    {#if missing}<span class="warm">{missing} was not found. Choose it in Tools, Programs.</span>{/if}
     {#if app.isRunning}
-      <span class="muted">They follow the jobs that wait.</span>
-      <button class="main" disabled={!count} onclick={() => app.confirmBatch(false)}>Add {videos(count)}</button>
+      <span class="muted">After the other jobs</span>
+      <button class="main" disabled={isBlocked} onclick={() => void app.confirmBatch(false)}>Add {videos(count)}</button>
     {:else}
-      <button disabled={!count} onclick={() => app.confirmBatch(false)}>Add to jobs</button>
-      <button class="main" disabled={!count} onclick={() => app.confirmBatch(true)}>Encode {videos(count)}</button>
+      <button disabled={isBlocked} onclick={() => void app.confirmBatch(false)}>Add to jobs</button>
+      <button class="main" disabled={isBlocked} onclick={() => void app.confirmBatch(true)}>Encode {videos(count)}</button>
     {/if}
   </footer>
 </Dialog>
@@ -180,26 +160,18 @@
     text-align: left;
   }
 
-  .line {
-    display: grid;
-    min-height: 31px;
-    align-items: center;
-    padding: 0 16px;
-    gap: 12px;
-    grid-template-columns: 15px minmax(0, 1fr) 82px 104px;
-  }
-
-  label.line {
-    cursor: pointer;
-  }
-
-  label.line:hover {
-    background: var(--card);
+  .files {
+    --columns: 15px minmax(0, 1fr) 82px 104px;
   }
 
   .top {
+    display: grid;
     min-height: 36px;
+    align-items: center;
+    padding: 0 26px 0 16px;
     font-size: 12px;
+    gap: 12px;
+    grid-template-columns: var(--columns);
   }
 
   .rows {
@@ -210,35 +182,12 @@
     scrollbar-gutter: stable;
   }
 
-  .top {
-    padding-right: 26px;
+  .rows p {
+    margin: 8px 16px 0;
   }
 
-  .what {
-    display: grid;
-    padding: 5px 0;
-  }
-
-  .off .what,
-  .off .mono {
-    opacity: 0.5;
-  }
-
-  .notes {
-    display: flex;
-    flex-wrap: wrap;
+  .warm {
     color: var(--warm);
-    font-size: 12px;
-    gap: 0 14px;
-  }
-
-  .bad {
-    color: #ff8f8f;
-    font-size: 12px;
-  }
-
-  .reading {
-    grid-column: span 2;
   }
 
   .target {
@@ -248,6 +197,11 @@
     border-top: 1px solid var(--line);
     gap: 8px 12px;
     grid-template-columns: 82px minmax(0, 1fr);
+  }
+
+  .target + .target {
+    padding-top: 0;
+    border-top: 0;
   }
 
   .target > input,

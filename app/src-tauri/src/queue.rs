@@ -25,6 +25,9 @@ struct List {
     entries: Vec<Entry>,
     last_id: u64,
     is_running: bool,
+    /// Whether the window still reads files that become jobs. Until then, a list
+    /// without jobs is not at its end.
+    expects_more: bool,
     plan: Plan,
     /// What has to happen now, because all jobs are done.
     due: Option<WhenDone>,
@@ -33,6 +36,23 @@ struct List {
     /// Before the jobs of the last time are here, and while the program ends,
     /// the file has to stay as it is.
     is_kept: bool,
+}
+
+impl List {
+    fn has_next(&self) -> bool {
+        let mut entries = self.entries.iter();
+        entries.any(|entry| entry.is_on && entry.is_waiting())
+    }
+
+    /// Stops, and does what was planned for the end.
+    fn end(&mut self, is_cancelled: bool) {
+        let Plan { when_done, .. } = std::mem::take(&mut self.plan);
+        // Someone who stops the last job is there and wants something else.
+        if self.is_running && !is_cancelled && when_done != WhenDone::Nothing {
+            self.due = Some(when_done);
+        }
+        self.is_running = false;
+    }
 }
 
 struct Entry {
@@ -227,7 +247,7 @@ impl Queue {
                     );
                 }
                 // Jobs that come later wait until someone starts them.
-                list.is_running = false;
+                list.is_running = list.expects_more;
             }
             list = self
                 .changed
@@ -251,14 +271,8 @@ impl Queue {
         } else {
             list.entries.push(entry);
         }
-        let is_left = |entry: &Entry| entry.is_on && entry.is_waiting();
-        if !list.entries.iter().any(is_left) {
-            let Plan { when_done, .. } = std::mem::take(&mut list.plan);
-            // Someone who stops the last job is there and wants something else.
-            if list.is_running && !is_cancelled && when_done != WhenDone::Nothing {
-                list.due = Some(when_done);
-            }
-            list.is_running = false;
+        if !list.has_next() && !list.expects_more {
+            list.end(is_cancelled);
         } else if list.plan.stops_after_job {
             list.plan.stops_after_job = false;
             list.is_running = false;
@@ -333,6 +347,16 @@ impl Queue {
             entry.control.pause(!is_running);
         }
         self.changed.notify_all();
+    }
+
+    /// Tells whether more jobs are going to be added without anyone starting them.
+    pub fn expect(&self, expects_more: bool) {
+        let mut list = self.list();
+        let had_more = std::mem::replace(&mut list.expects_more, expects_more);
+        let is_idle = !list.entries.iter().any(Entry::is_active) && !list.has_next();
+        if had_more && !expects_more && list.is_running && is_idle {
+            list.end(false);
+        }
     }
 
     /// Takes jobs off the list, but not one that runs.
@@ -587,6 +611,43 @@ mod tests {
         queue.cancel(b, false);
         until(&queue, is_encoding(c));
         assert_eq!(names(&queue), ["-a Waiting", "c Encoding", "b Cancelled"]);
+    }
+
+    #[test]
+    fn waits_for_more_jobs() {
+        let folder = tempfile::tempdir().unwrap();
+        let queue = queue(folder.path());
+        queue.plan(Plan {
+            stops_after_job: false,
+            when_done: WhenDone::Sleep,
+        });
+        queue.expect(true);
+        queue.run(true);
+        let a = add(&queue, "a");
+        end(&queue, a);
+        until(&queue, |state| state.jobs[0].status.phase == Phase::Done);
+        // The next one starts by itself.
+        let b = add(&queue, "b");
+        end(&queue, b);
+        until(&queue, |state| {
+            state.jobs.iter().all(|job| job.status.phase == Phase::Done)
+        });
+        assert!(queue.state().is_running);
+        assert_eq!(queue.state().due, None);
+        queue.expect(false);
+        assert!(!queue.state().is_running);
+        assert_eq!(queue.state().due, Some(WhenDone::Sleep));
+
+        // A pause is a pause.
+        queue.stay();
+        queue.expect(true);
+        queue.run(true);
+        queue.run(false);
+        add(&queue, "c");
+        queue.expect(false);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(names(&queue), ["a Done", "b Done", "c Waiting"]);
+        assert_eq!(queue.state().due, None);
     }
 
     #[test]

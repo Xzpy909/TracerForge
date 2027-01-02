@@ -7,13 +7,21 @@
   import type { Opening } from '../lib/opening.svelte.ts';
   import type { Project } from '../lib/project.svelte.ts';
 
-  /** Those that are not open yet. */
-  const coming = $derived(
-    app.openings.filter(
-      ({ path, isPending, phase }) =>
-        (isPending || phase === 'failed') && !app.projects.some(({ file }) => file.path === path),
-    ),
-  );
+  /** Those that are not open yet. What becomes a job does not belong here. */
+  const coming = $derived.by(() => {
+    const isJob = (opening: Opening) =>
+      app.batches.some(({ goal, rows }) => goal !== 'edit' && rows.some((row) => row.opening === opening));
+    const waiting = app.batches
+      .filter(({ goal }) => goal === 'edit')
+      .flatMap(({ rows }) => rows.filter(({ isOpen }) => isOpen).map(({ opening }) => opening))
+      .filter((opening) => !app.openings.includes(opening));
+    return [...app.openings, ...waiting].filter(
+      (opening) =>
+        (opening.isPending || opening.phase === 'failed') &&
+        !isJob(opening) &&
+        !app.projects.some(({ file }) => file.path === opening.path),
+    );
+  });
 
   const names = $derived(app.projects.map(({ file }) => file.name).join('\n'));
   const parts = $derived(splitNames(names.split('\n')));
@@ -28,7 +36,8 @@
 
   function checksOf({ file }: Project): string {
     const opening = app.openings.find(({ path }) => path === file.path);
-    return opening?.phase === 'checks' ? `Checking ${opening.checked}/${opening.places}` : '';
+    if (opening?.phase !== 'checks') return '';
+    return opening.places ? `Checking ${opening.checked}/${opening.places}` : 'Not checked yet';
   }
 </script>
 

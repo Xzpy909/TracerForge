@@ -17,7 +17,8 @@
   } from '../lib/encoders.ts';
   import { kindOf } from '../lib/filters.ts';
   import { type MenuItem, grouped } from '../lib/menu.ts';
-  import { ENDING, type Template } from '../lib/presets.ts';
+  import type { Template } from '../lib/presets.ts';
+  import { ENDING } from '../lib/targets.ts';
   import Dialog from './Dialog.svelte';
   import Icon from './Icon.svelte';
   import LanguageRule from './LanguageRule.svelte';
@@ -25,7 +26,7 @@
   import OptionField from './OptionField.svelte';
   import TemplateList from './TemplateList.svelte';
 
-  let { id }: { id: number | null } = $props();
+  let { id, showsOptions }: { id: number | null; showsOptions: boolean } = $props();
 
   // svelte-ignore state_referenced_locally
   let chosen = $state(id ?? app.template);
@@ -58,7 +59,7 @@
     hdrRows: [],
     hdr: { dolbyVision: true, hdr10Plus: true },
   };
-  let showsOptions = $state(false);
+  const showOptions = (showsOptions: boolean) => (app.dialog = { name: 'templates', id, showsOptions });
   const changes = $derived(
     allOptions(template.encoder).filter((option) => isChanged(template.encoder, template.values, option)).length,
   );
@@ -123,21 +124,12 @@
     app.templates.splice(place, 1);
     chosen = next.id;
   }
-
-  function close() {
-    const { batch } = app;
-    if (!batch) return void (app.dialog = null);
-    // The window about the new files was open before, and uses what has changed.
-    const used = app.templates.find((other) => other.id === (batch.template?.id ?? chosen));
-    if (used && batch.template) batch.choose(used);
-    app.dialog = { name: 'batch' };
-  }
 </script>
 
 <Dialog title="Templates" width="1060px" height="700px" hasDone={false}>
   {#snippet head()}
     <span class="grow"></span>
-    <button class="main" onclick={close}>Done</button>
+    <button class="main" onclick={() => app.closeTemplates()}>Done</button>
   {/snippet}
   <div class="body">
     <aside>
@@ -227,7 +219,7 @@
             {/if}
           {/each}
           <footer>
-            <button class="link" onclick={() => (showsOptions = true)}>Options</button>
+            <button class="link" onclick={() => showOptions(true)}>Options</button>
             <span class="muted">{changes} {changes === 1 ? 'setting' : 'settings'} changed</span>
           </footer>
         </section>
@@ -345,7 +337,7 @@
   </div>
 </Dialog>
 {#if showsOptions}
-  <OptionsDialog project={settings} startsWithChanged={false} onclose={() => (showsOptions = false)} />
+  <OptionsDialog project={settings} startsWithChanged={false} onclose={() => showOptions(false)} />
 {/if}
 
 <style>

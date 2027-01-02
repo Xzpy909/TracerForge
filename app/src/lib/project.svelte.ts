@@ -32,10 +32,10 @@ import {
   script,
 } from './filters.ts';
 import { type Hdr, hdrJob, hdrRows } from './hdr.ts';
-import { baseName } from './format.ts';
-import { ENDING, type FilterChoice, type Template, hasSameFilters, hasSameValues } from './presets.ts';
+import { type FilterChoice, type Template, hasSameFilters, hasSameValues } from './presets.ts';
 import { bitrateFor, restOf } from './size.ts';
 import { type SavedProject, addedFiles, restoreTracks } from './session.ts';
+import { targetFor } from './targets.ts';
 
 /** Some frames in a row. Those of cuts stay in the video, zones have their own
     quality. */
@@ -86,9 +86,13 @@ export class Project {
   /** Which HDR metadata to keep, if there is any. */
   hdr = $state<Hdr>({ dolbyVision: true, hdr10Plus: true });
   template = $state.raw<Template | null>(null);
+  /** What the template has led to here, to see what was changed since. */
+  #given = $state.raw<ReturnType<Project['plain']> | null>(null);
   #usualTarget = '';
   /** Whether the crop comes from the template. */
-  #isAdapted = false;
+  #isCropGiven = false;
+  /** Whether the template still waits for what is found out about the file. */
+  #isAdapting = false;
   /** The path of the finished file, without its extension. */
   target = $state('');
 
@@ -99,15 +103,9 @@ export class Project {
     this.use(template);
   }
 
-  /** Where the finished file goes if nobody says otherwise. */
-  targetFor(folder = '', ending = ENDING): string {
-    const stem = this.file.path.replace(/\.[^.\\/]+$/, '') + ending;
-    return folder ? `${folder.replace(/[\\/]$/, '')}\\${baseName(stem)}` : stem;
-  }
-
   use(template: Template) {
     const hasOwnTarget = this.target && this.target !== this.#usualTarget;
-    this.#usualTarget = this.targetFor(template.folder, template.ending);
+    this.#usualTarget = targetFor(this.file.path, template.folder, template.ending);
     if (!hasOwnTarget) this.target = this.#usualTarget;
     this.template = template;
     this.filters = toFilters(template.filters);
@@ -125,32 +123,52 @@ export class Project {
       if (wanted) track.kbps = wanted.kbps;
     });
     keepLanguages(this.file, this.tracks, template.languages ?? {}, template.withoutSound);
-    if (this.#isAdapted) this.crop = { isOn: false, left: 0, top: 0, right: 0, bottom: 0 };
-    this.#isAdapted = false;
+    if (this.#isCropGiven) this.crop = { isOn: false, left: 0, top: 0, right: 0, bottom: 0 };
+    this.#isCropGiven = false;
+    this.#isAdapting = true;
+    this.settle();
     this.adapt();
   }
 
-  /** Does what the template says about things that not every file has. */
+  /** Does what the template says about things that not every file has, once they are known. */
   adapt() {
     const { template, bars, fields } = this;
-    if (!template) return;
+    if (!template || !fields || !this.#isAdapting) return;
+    this.#isAdapting = false;
     if (template.cropsBars && hasBars(bars) && !this.crop.isOn) {
       this.crop = { isOn: true, ...bars };
-      this.#isAdapted = true;
+      this.#isCropGiven = true;
     }
-    if (template.deinterlaces && fields?.isInterlaced && !this.isUsing('Field')) this.add('QTGMC');
+    if (!template.deinterlaces || !fields.isInterlaced || this.isUsing('Field')) return;
+    const isSame = !this.isChanged;
+    this.add('QTGMC');
+    if (isSame) this.settle();
   }
 
-  /** The template, and whether something else was set since. */
-  get templateName(): string {
-    const { template, encoder, values } = this;
-    if (!template) return '';
-    const isSame =
-      encoder === template.encoder &&
-      hasSameValues(values, template.values) &&
-      hasSameFilters(toChoices(this.filters).filter(({ name }) => name !== 'QTGMC'), template.filters.filter(({ name }) => name !== 'QTGMC'));
-    return isSame ? template.name : `${template.name}, changed`;
+  /** Counts everything that is set now as what the template says for this file. */
+  settle() {
+    this.#given = this.plain();
   }
+
+  /** What a template has too, apart from what depends on the tracks. */
+  plain() {
+    const { encoder, values, container } = this;
+    const { isMp4, keepsOrigin } = container;
+    return { encoder, values, filters: toChoices(this.filters), isMp4, keepsOrigin };
+  }
+
+  /** Whether something else was set since the template was chosen. */
+  isChanged = $derived.by(() => {
+    const [now, given] = [this.plain(), this.#given];
+    if (!given) return true;
+    return !(
+      now.encoder === given.encoder &&
+      now.isMp4 === given.isMp4 &&
+      now.keepsOrigin === given.keepsOrigin &&
+      hasSameValues(now.values, given.values) &&
+      hasSameFilters(now.filters, given.filters)
+    );
+  });
 
   /** What `restore` needs. */
   get saved(): SavedProject {
@@ -161,13 +179,14 @@ export class Project {
     const filters = toChoices(this.filters);
     const added = addedFiles(file, 'subtitle');
     const addedSound = addedFiles(file, 'audio');
-    const plain = { path: file.path, frame, encoder, values, profile, target, filters };
+    const of = { template: this.template?.id ?? null, isChanged: this.isChanged };
+    const plain = { path: file.path, frame, encoder, values, profile, target, filters, ...of };
     return { ...plain, added, addedSound, jobId: this.jobId, ...others };
   }
 
   /** Goes back to what was set before. The tracks of added files have to be there,
       and `measureAdded` has to come after it. */
-  restore(saved: SavedProject) {
+  restore(saved: SavedProject, template: Template | null) {
     const { crop, encoder, values, profile, container, hdr, target } = saved;
     Object.assign(this, { crop, encoder, values, profile, container, hdr, target });
     this.jobId = saved.jobId ?? null;
@@ -176,6 +195,15 @@ export class Project {
     this.zones = saved.zones.map((part) => ({ ...part, id: newId() }));
     Object.assign(this, restoreTracks(this.file, this.tracks, saved.tracks));
     this.goto(saved.frame);
+    // What was found out about the file is in there already.
+    this.#isAdapting = false;
+    this.#isCropGiven = false;
+    this.template = template;
+    this.settle();
+    if (saved.isChanged !== false && template) {
+      const { encoder, values, filters, isMp4, keepsOrigin = false } = template;
+      this.#given = { encoder, values, filters, isMp4, keepsOrigin };
+    }
   }
 
   /** Adds tracks from other files, unless they are there already. */

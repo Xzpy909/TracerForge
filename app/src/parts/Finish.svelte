@@ -4,7 +4,7 @@
   import { exists } from '../lib/api.ts';
   import { app } from '../lib/app.svelte.ts';
   import { fitsMp4 } from '../lib/container.ts';
-  import { isEightBit, lacksBitrate, wantedSize, withTenBits } from '../lib/encoders.ts';
+  import { PROGRAMS, isEightBit, lacksBitrate, wantedSize, withTenBits } from '../lib/encoders.ts';
   import { MEGABYTE, fileSize } from '../lib/format.ts';
   import type { Project } from '../lib/project.svelte.ts';
 
@@ -23,8 +23,6 @@
   /** The job that gets the new settings. */
   let replaces: number | null = null;
   let error = $state('');
-
-  const PROGRAMS = { av1: 'av1enc', x264: 'x264', x265: 'x265' } as const;
 
   /** Another job that makes the same file. */
   const rival = $derived(

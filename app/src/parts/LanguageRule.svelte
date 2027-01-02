@@ -1,6 +1,6 @@
 <script lang="ts">
   /* Which languages of one kind of track a template keeps. */
-  import { languageName, languages } from '../lib/container.ts';
+  import { isLanguage, languageName, languages } from '../lib/container.ts';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -52,7 +52,7 @@
       }}
     >
       <option value="" disabled>Add language</option>
-      {#each languages('und').filter(([code]) => !codes?.includes(code)) as [code, name] (code)}
+      {#each languages('und').filter(([code]) => !codes?.some((other) => isLanguage(other, code))) as [code, name] (code)}
         <option value={code}>{name}</option>
       {/each}
     </select>

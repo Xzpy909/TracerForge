@@ -69,7 +69,30 @@ const LANGUAGES: [string, string][] = [
   ['vie', 'Vietnamese'],
 ];
 
-export const languageName = (code: string) => LANGUAGES.find(([known]) => known === code)?.[1] ?? code;
+/** Other codes for the same languages: short ones, and older ones that many files have. */
+const OTHER_CODES: Record<string, string> = Object.fromEntries(
+  (
+    'ar:ara bg:bul zh:zho chi:zho hr:hrv cs:ces cze:ces da:dan nl:nld dut:nld en:eng fi:fin fr:fra fre:fra ' +
+    'de:deu ger:deu el:ell gre:ell he:heb hi:hin hu:hun id:ind it:ita ja:jpn ko:kor no:nor nb:nor nob:nor ' +
+    'pl:pol pt:por ro:ron rum:ron ru:rus sk:slk slo:slk es:spa sv:swe th:tha tr:tur uk:ukr vi:vie'
+  )
+    .split(' ')
+    .map((pair) => pair.split(':')),
+);
+
+/** The code that the list has, also for one such as "ger" or "pt-BR". */
+export function usualCode(code: string): string {
+  const [language] = code.toLowerCase().split('-');
+  return OTHER_CODES[language] ?? language;
+}
+
+/** Whether a track is in a wanted language. Portuguese is also that of Brazil, but not the
+    other way around. */
+export const isLanguage = (wanted: string, code: string) =>
+  wanted === code || (!wanted.includes('-') && usualCode(wanted) === usualCode(code));
+
+export const languageName = (code: string) =>
+  LANGUAGES.find(([known]) => known === usualCode(code))?.[1] ?? code;
 
 /** Such as "Japanese or English". */
 export const languageNames = (codes: string[], word: 'and' | 'or') =>
@@ -116,11 +139,34 @@ export function keepLanguages(
     const usable = tracks.filter(
       (_, place) => file.tracks[place].kind === kind && actions(file.tracks[place]).length,
     );
-    const isFound = usable.some(({ language }) => wanted.includes(language));
+    const isWanted = ({ language }: Track) => wanted.some((code) => isLanguage(code, language));
+    const isFound = usable.some(isWanted);
     const isMissing = kind === 'audio' && wanted.length > 0 && !isFound;
     const spare = !isMissing ? [] : otherwise === 'all' ? usable : otherwise === 'first' ? usable.slice(0, 1) : [];
-    for (const track of usable) track.isKept = spare.includes(track) || wanted.includes(track.language);
+    for (const track of usable) track.isKept = spare.includes(track) || isWanted(track);
   }
+}
+
+/** The rule that leads to the tracks that are kept now. An old one stays if its result
+    was not changed, because this file may not have all of its languages. */
+export function ruleFor(
+  file: FileInfo,
+  tracks: Track[],
+  before: Languages = {},
+  otherwise?: 'all' | 'first' | 'none',
+): Languages {
+  const plain = file.tracks.map(newTrack);
+  keepLanguages(file, plain, before, otherwise);
+  const result: Languages = {};
+  for (const kind of ['audio', 'subtitle'] as const) {
+    const mine = tracks.flatMap((_, place) => (file.tracks[place].kind === kind ? [place] : []));
+    const isSame = mine.every((place) => tracks[place].isKept === plain[place].isKept);
+    // Keeping everything means that languages do not matter.
+    const isAll = mine.every((place) => tracks[place].isKept);
+    const rule = isSame ? before[kind] : isAll ? undefined : keptLanguages(file, tracks, kind);
+    if (rule) result[kind] = rule;
+  }
+  return result;
 }
 
 /** Tells tracks apart, also those of added files. */
