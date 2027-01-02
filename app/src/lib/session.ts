@@ -24,6 +24,8 @@ export interface SavedProject {
   container: Container;
   hdr: Hdr;
   target: string;
+  /** The job that is changed there. */
+  jobId?: number | null;
 }
 
 export interface Session {
@@ -31,7 +33,6 @@ export interface Session {
   projects: SavedProject[];
   /** The path of the file that was shown. */
   current: string | null;
-  jobSources: [number, { frames: number; fps: number }][];
 }
 
 /** The files that were added to a video for one kind of track, each once. */

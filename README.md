@@ -35,6 +35,8 @@ encoding to AV1. x264 and x265 are used as separate programs.
   Videos that phones store on their side are always shown upright.
 - Templates can remember which languages to keep in new files.
 - Runs jobs one after the other and shows what the encoder says.
+- Jobs can be moved, skipped, changed, stopped and repeated. Those that wait are still there at
+  the next start. When all are done, the computer can sleep or shut down.
 - Updates itself, and its tracers from their main branches, see below.
 
 Films that were stretched from 24 to 30 frames per second with repeated fields cannot be

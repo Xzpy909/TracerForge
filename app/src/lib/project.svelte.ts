@@ -47,6 +47,8 @@ export const toChoices = (filters: Filter[]): FilterChoice[] =>
 
 export class Project {
   readonly id = newId();
+  /** The job that is changed here. */
+  jobId = $state<number | null>(null);
   /** The video file. Tracks that were added from other files are among its own. */
   file = $state.raw() as FileInfo;
   thumbnail = $state('');
@@ -102,13 +104,14 @@ export class Project {
     const added = addedFiles(file, 'subtitle');
     const addedSound = addedFiles(file, 'audio');
     const plain = { path: file.path, frame, encoder, values, profile, target, filters };
-    return { ...plain, added, addedSound, ...others };
+    return { ...plain, added, addedSound, jobId: this.jobId, ...others };
   }
 
   /** Goes back to what was set before. The tracks of added files have to be there. */
   restore(saved: SavedProject) {
     const { crop, encoder, values, profile, container, hdr, target } = saved;
     Object.assign(this, { crop, encoder, values, profile, container, hdr, target });
+    this.jobId = saved.jobId ?? null;
     this.filters = toFilters(saved.filters);
     this.cuts = saved.cuts.map((part) => ({ ...part, id: newId() }));
     this.zones = saved.zones.map((part) => ({ ...part, id: newId() }));

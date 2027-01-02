@@ -147,7 +147,7 @@ export class AppUpdater {
 
   /** Whether closing the window installs an update. */
   get installsAtEnd() {
-    return this.isForLater && this.phase === 'ready';
+    return (this.isForLater || this.isAfterJobs) && this.phase === 'ready';
   }
 
   skip() {

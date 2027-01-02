@@ -1,78 +1,89 @@
 <script lang="ts">
   import type { JobState } from '../lib/api.ts';
   import { app, isOver, progress, secondsLeft } from '../lib/app.svelte.ts';
-  import { duration } from '../lib/format.ts';
+  import { duration, fileSize } from '../lib/format.ts';
   import Icon from './Icon.svelte';
 
-  let { job, isShown = false }: { job: JobState; isShown?: boolean } = $props();
+  interface Props {
+    job: JobState;
+    isSmall: boolean;
+    /** Its place among those that wait, from 1. */
+    place?: number;
+    onstop: (event: MouseEvent) => void;
+  }
+  let { job, isSmall, place = 0, onstop }: Props = $props();
 
   const percent = $derived(`${(progress(job) * 100).toFixed(1)}%`);
-  const isActive = $derived(!isOver(job) && job.phase !== 'waiting');
+  const isWaiting = $derived(job.phase === 'waiting');
+  const isActive = $derived(!isOver(job) && !isWaiting);
   const text = $derived.by(() => {
     switch (job.phase) {
       case 'waiting':
-        return 'Waiting';
+        return app.jobSources.get(job.id)?.summary ?? 'Waiting';
       case 'reading':
         return 'Reading the source';
       case 'writing':
         return 'Writing the file';
       case 'done':
-        return 'Done';
+        return `Done · ${fileSize(job.bytes)} · ${duration(job.seconds)}`;
       case 'failed':
         return 'Failed';
       case 'cancelled':
-        return 'Cancelled';
+        return 'Stopped';
     }
     const pass = job.passes > 1 ? `Pass ${job.pass} of ${job.passes} · ` : '';
     if (!app.isRunning) return `${pass}Paused at ${percent}`;
     if (job.pass < job.passes) return `${pass}${percent}`;
     return pass + (job.speed ? `${percent} · ${duration(secondsLeft(job))} left` : percent);
   });
-
-  function show() {
-    app.shownJob = job.id;
-    app.page = 'jobs';
-  }
 </script>
 
-<div class={['job', { shown: isShown }]}>
-  <button class="open" title={job.target} onclick={show}>
-    <span class="cut name">{job.name}</span>
-    <span class="bar"><i style:width={percent}></i></span>
+{#if isWaiting}
+  <input
+    type="checkbox"
+    tabindex="-1"
+    title={job.isOn ? 'Skip this job' : 'Let this job run'}
+    aria-label="Run {job.name}"
+    checked={job.isOn}
+    onchange={(event) => app.switchJobs(app.picked.includes(job.id) ? app.picked : [job.id], event.currentTarget.checked)}
+  />
+{/if}
+<span class={['text', { off: isWaiting && !job.isOn }]}>
+  <span class="cut name">{job.name}</span>
+  {#if isActive}<span class="bar"><i style:width={percent}></i></span>{/if}
+  {#if !isSmall || !isWaiting}
     <span class={['mono cut status', { failed: job.phase === 'failed' }]}>{text}</span>
-  </button>
-  <button
-    class="quiet remove"
-    title={isActive ? 'Cancel job' : 'Remove job'}
-    onclick={() => app.removeJob(job.id)}
-  >
+  {/if}
+</span>
+{#if isActive}
+  <button class="quiet act" tabindex="-1" title="Stop this job" onclick={onstop}>
     <Icon name="close" size={12} />
   </button>
-</div>
+{:else}
+  {#if isWaiting}
+    <span class="mono place">{job.isOn ? place : 'Off'}</span>
+  {:else}
+    <button class="quiet act hidden" tabindex="-1" title="Run again" onclick={() => app.runAgain([job.id])}>
+      <Icon name="again" size={13} />
+    </button>
+  {/if}
+  <button class="quiet act hidden" tabindex="-1" title="Remove job" onclick={() => app.removeJobs([job.id])}>
+    <Icon name="close" size={12} />
+  </button>
+{/if}
 
 <style>
-  .job {
-    position: relative;
-    flex: none;
-  }
-
-  .open {
+  .text {
     display: grid;
-    width: 100%;
-    padding: 7px 9px;
-    border-color: var(--line);
-    border-radius: 9px;
-    background: var(--card);
-    text-align: left;
+    min-width: 0;
+    flex: 1;
   }
 
-  .shown .open {
-    border-color: #6b6b72;
-    background: #38383d;
+  .off {
+    opacity: 0.45;
   }
 
   .name {
-    padding-right: 22px;
     font-size: 12px;
   }
 
@@ -90,7 +101,8 @@
     background: #d4d4d8;
   }
 
-  .status {
+  .status,
+  .place {
     color: var(--muted);
     font-size: 11px;
   }
@@ -99,11 +111,20 @@
     color: #ff8f8f;
   }
 
-  .remove {
-    position: absolute;
-    top: 6px;
-    right: 6px;
+  .act {
     padding: 4px;
     color: var(--muted);
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  :global(.job:hover) .hidden {
+    display: block;
+  }
+
+  :global(.job:hover) .place {
+    display: none;
   }
 </style>
